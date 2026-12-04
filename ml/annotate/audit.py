@@ -25,9 +25,10 @@ How the automatic verdicts route items (`auto_tier1`):
              automatic recommendation (keep the label, a proposed correction, or "unconfirmed"):
              they ACCEPT or REJECT it, then each signs off (`sign_off(ds, tier=1)`). Tier 2 opens
              only after every data scientist who answered has signed off. The cardiologist sees the
-             same automatic recommendation on the disagreements and uncertain items and accepts or
-             rejects it; spot-check items stay blind (`blind_spot_check`, default on) so the
-             spot-check still measures tier 1 independently. The cardiologist then signs off
+             same automatic recommendation on every item in her queue (disagreements, uncertain
+             items and spot-checks) and accepts or rejects it; Reject and Uncertain need a reason
+             (`reject_needs_reason`). With `blind_spot_check` on, spot-check items stay blind
+             instead, so the spot-check measures tier 1 independently. The cardiologist then signs off
              (`sign_off(cardiologist, tier=2)`), and only then can the final labels be applied.
 The spot-check samples auto-accepted and human-accepted items separately
 (`auto_spot_check_fraction` / `spot_check_fraction`, each at least `spot_check_min`), so the
@@ -133,7 +134,8 @@ class LabelAudit:
     seed: int = 0
     auto_tier1: str = "triage"                # triage | replace (the automatic audit is required)
     auto_spot_check_fraction: float = 0.20    # of auto-accepted items
-    blind_spot_check: bool = True             # assisted: spot-check items reach the cardiologist blind
+    blind_spot_check: bool = False            # assisted: True = spot-check items reach the cardiologist blind
+    reject_needs_reason: bool = True          # assisted: Reject / Uncertain must carry a reason (note)
     ds_review: str = "uncertain"              # assisted: which items the data scientists review:
                                               #   uncertain - only automatic "uncertain"; "agree" counts as
                                               #               accepted, "disagree" goes to the cardiologist
@@ -167,7 +169,8 @@ class LabelAudit:
                    tier1_per_item=int(a.get("tier1_per_item", 1)), seed=cfg.seed,
                    auto_tier1=str(a.get("auto_tier1", "triage") or "triage"),
                    auto_spot_check_fraction=float(a.get("auto_spot_check_fraction", 0.20)),
-                   blind_spot_check=bool(a.get("blind_spot_check", True)),
+                   blind_spot_check=bool(a.get("blind_spot_check", False)),
+                   reject_needs_reason=bool(a.get("reject_needs_reason", True)),
                    ds_review=str(a.get("ds_review", "uncertain") or "uncertain"))
 
     # ---- raw reads
@@ -370,6 +373,7 @@ class LabelAudit:
         uncertain). Stored as an ordinary tier-1 verdict on the automatic label, plus the decision."""
         if decision not in DECISIONS:
             raise ValueError(f"decision must be one of {DECISIONS}")
+        self._check_reason(decision, note)
         rec = self.recommendation(item_id, task)
         extra = {"rec": decision, "proposed": rec["proposed"], "kind": rec["kind"]}
         if decision == "uncertain":
@@ -378,6 +382,10 @@ class LabelAudit:
         verdict = "agree" if same(task, final, rec["auto_value"]) else "disagree"
         self.submit_tier1(item_id, task, verdict, annotator, value=final if verdict == "disagree" else None,
                           note=note, _extra=extra)
+
+    def _check_reason(self, decision: str, note: str | None) -> None:
+        if self.reject_needs_reason and decision in ("reject", "uncertain") and not (note or "").strip():
+            raise ValueError(f"give a reason when you choose {decision} (the note field)")
 
     def tier2_recommendation(self, item_id, task: str, reason: str) -> dict | None:
         """What the cardiologist is shown in assisted mode: the automatic recommendation, except on
@@ -392,6 +400,7 @@ class LabelAudit:
         unsure (the item stays pending). Their resulting label is final."""
         if decision not in DECISIONS:
             raise ValueError(f"decision must be one of {DECISIONS}")
+        self._check_reason(decision, note)
         rec = self.recommendation(item_id, task)
         label = "unsure" if decision == "uncertain" else self._decided(task, rec, decision, value)
         self.submit_tier2(item_id, task, label, annotator, note)

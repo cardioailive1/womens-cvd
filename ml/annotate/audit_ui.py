@@ -18,7 +18,8 @@ recommendation (keep the label, a proposed correction, or unconfirmed). Press Ac
 (for echo, set your own view and frames before Reject), or Uncertain. When the queue is empty,
 press "Sign off my review". The cardiologist's screen opens only after every data scientist has
 signed off; it shows the same recommendation on escalated items, while spot-check items stay
-blind, and ends with the cardiologist's sign-off.
+blind only if `blind_spot_check` is on, and ends with the cardiologist's sign-off. Reject and
+Uncertain need a reason in the note field.
 
 Logic lives in plain methods (current, submit, skip, sign_off); show() only wires them to widgets.
 """
@@ -152,7 +153,9 @@ class AuditScreen:
         view = W.ToggleButtons(options=HUMAN_VIEWS, description="view")
         ed, es = W.IntText(description="ED frame"), W.IntText(description="ES frame")
         set_ed, set_es = W.Button(description="ED = this frame"), W.Button(description="ES = this frame")
-        note = W.Text(description="note", placeholder="optional; say why when disagreeing")
+        note = W.Text(description="reason", placeholder=("required for Reject / Uncertain" if self.assisted
+                                                          else "optional; say why when disagreeing"),
+                      layout=W.Layout(width="70%"))
         b_agree = W.Button(description="Agree", button_style="success")
         b_dis = W.Button(description="Disagree (save my correction)", button_style="danger",
                          layout=W.Layout(width="auto"))

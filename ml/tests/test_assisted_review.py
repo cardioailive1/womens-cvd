@@ -22,7 +22,8 @@ def assisted(tmp_path):
                            "algo_label": rng.integers(0, 2, n)})
     items = phenotype_audit_items(sample)
     audit = LabelAudit(items, AnnotationStore(tmp_path / "a.csv"), DS, CARD, spot_check_min=5,
-                       spot_check_fraction=0.10, seed=1, auto_tier1="assisted", ds_review="all")
+                       spot_check_fraction=0.10, seed=1, auto_tier1="assisted", ds_review="all",
+                       blind_spot_check=True)
     flip = {"yes": "no", "no": "yes"}
     verdicts = []
     for k, r in enumerate(items.itertuples()):
@@ -57,7 +58,7 @@ def test_assisted_flow_with_signoffs(assisted):
     for k, r in enumerate(items.itertuples()):
         ds = DS[k % 2]
         if k % 10 == 0 and k % 20 == 0:
-            audit.submit_tier1_decision(r.item_id, r.task, "reject", ds)      # keeps the automatic label
+            audit.submit_tier1_decision(r.item_id, r.task, "reject", ds, note="notes support the label")
         elif k == 3:
             audit.submit_tier1_decision(r.item_id, r.task, "uncertain", ds, note="unclear notes")
         else:
@@ -101,8 +102,8 @@ def test_reject_echo_needs_correction(tmp_path):
     audit.submit_auto(pd.DataFrame([("c1", ECHO_TASK, "agree", None, 0.9, "ok")],
                                    columns=["item_id", "task", "verdict", "value", "confidence", "note"]))
     with pytest.raises(ValueError, match="own label"):
-        audit.submit_tier1_decision("c1", ECHO_TASK, "reject", "ds_ana")
-    audit.submit_tier1_decision("c1", ECHO_TASK, "reject", "ds_ana", value=echo_value("A2C", 3, 9))
+        audit.submit_tier1_decision("c1", ECHO_TASK, "reject", "ds_ana", note="wrong view")
+    audit.submit_tier1_decision("c1", ECHO_TASK, "reject", "ds_ana", value=echo_value("A2C", 3, 9), note="two chambers")
     assert audit._t1_state().outcome.iloc[0] == "disagreement"
 
 
@@ -110,12 +111,14 @@ def test_from_config_assisted(tmp_path):
     from pathlib import Path
     from mcp_adapter.config import StudyConfig
     cfg = StudyConfig.load(Path(__file__).resolve().parents[1] / "config/study.yaml")
-    assert cfg.audit["auto_tier1"] == "assisted" and cfg.audit["blind_spot_check"] is True
+    assert cfg.audit["auto_tier1"] == "assisted" and cfg.audit["blind_spot_check"] is False
+    assert cfg.audit["reject_needs_reason"] is True
     assert cfg.audit["ds_review"] == "uncertain"
     cfg.audit.update(data_scientists=DS, cardiologists=CARD)
     items = pd.DataFrame({"item_id": ["1"], "task": [TASK], "auto_value": ["yes"]})
     a = LabelAudit.from_config(items, tmp_path / "s.csv", cfg)
-    assert a.auto_tier1 == "assisted" and a.blind_spot_check and a.ds_review == "uncertain"
+    assert a.auto_tier1 == "assisted" and not a.blind_spot_check and a.ds_review == "uncertain"
+    assert a.reject_needs_reason
     with pytest.raises(ValueError, match="ds_review"):
         LabelAudit(items, tmp_path / "t.csv", DS, CARD, auto_tier1="assisted", ds_review="some")
 
@@ -136,7 +139,7 @@ def test_ds_review_uncertain_only(assisted):
     q = pd.concat([audit.tier1_queue(d) for d in DS]).drop_duplicates()
     assert set(q.item_id) == unc and len(unc) == 8
     for k, r in enumerate(audit.tier1_queue("ds_ana").itertuples()):
-        audit.submit_tier1_decision(r.item_id, r.task, "accept" if k % 2 else "reject", "ds_ana")
+        audit.submit_tier1_decision(r.item_id, r.task, "accept" if k % 2 else "reject", "ds_ana", note="see notes")
     assert audit.tier1_queue("ds_ben").empty
     audit.sign_off("ds_ana", 1)
     assert audit.tier1_signed_off()                                   # ds_ben answered nothing: no sign-off needed
@@ -151,3 +154,35 @@ def test_ds_review_uncertain_only(assisted):
     st = audit.final_labels().set_index("item_id")
     assert (st.loc[list(agreed - spot), "status"] == "tier 1 confirmed").all()
     assert (st.loc[list(agreed), "tier1_by"] == "auto").all()
+
+
+def test_adjudication_proposal_on_every_item_and_reasons(assisted):
+    """Default: the cardiologist sees the automatic proposal on every item, spot-checks included,
+    and Reject / Uncertain need a reason, at both tiers."""
+    audit, items = assisted
+    audit.ds_review, audit.blind_spot_check = "uncertain", False
+    q = audit.tier1_queue("ds_ana")
+    with pytest.raises(ValueError, match="reason"):
+        audit.submit_tier1_decision(q.item_id[0], TASK, "reject", "ds_ana")
+    for k, r in enumerate(q.itertuples()):
+        audit.submit_tier1_decision(r.item_id, r.task, "reject" if k < 3 else "accept", "ds_ana", note="checked")
+    audit.sign_off("ds_ana", 1)
+    scr = AuditScreen(audit, "dr_cole", tier=2, phenotype_context=_ctx())
+    total = len(scr.queue)
+    first = scr.current()
+    assert "recommendation" in first
+    with pytest.raises(ValueError, match="reason"):
+        scr.submit(decision="reject")
+    with pytest.raises(ValueError, match="reason"):
+        scr.submit(decision="uncertain", note="  ")
+    n = 0
+    while (c := scr.current()) is not None:
+        assert "recommendation" in c                                    # spot-checks too
+        scr.submit(decision="reject", note="ECG and troponin do not fit") if n == 0 else scr.submit(decision="accept")
+        n += 1
+    assert n == total and n > 5 and audit.tier2_queue().empty
+    scr.sign_off()
+    rows = audit.store.read()
+    t2 = rows[rows.task.str.startswith("audit2:")]
+    assert t2.note.astype(str).str.contains("do not fit").any()
+    assert audit.final_signed_off()
