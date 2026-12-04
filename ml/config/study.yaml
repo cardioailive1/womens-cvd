@@ -200,7 +200,11 @@ audit:
   #              and signs off; final labels are applied only after that sign-off (report 09f).
   # Start with triage or assisted; use replace only after the auto row of report 09d passes its spot-check.
   auto_tier1: "assisted"
-  blind_spot_check: true           # assisted: spot-check items reach the cardiologist without a recommendation
+  # assisted: the cardiologist sees the automatic proposal on every item (spot-checks too) and
+  # accepts or rejects it. true = spot-check items stay blind (no proposal), which keeps the
+  # spot-check an independent measure of tier 1.
+  blind_spot_check: false
+  reject_needs_reason: true        # assisted: Reject / Uncertain must carry a reason
   # assisted: which items the data scientists review
   #   uncertain - only those the automatic audit marked uncertain; "agree" items count as accepted
   #               (with the auto spot-check), "disagree" items go straight to the cardiologist
