@@ -2,7 +2,8 @@
 
 Replaces the CardioTransformer (MCP has approved exporting the weights of this model and of the
 MobileNet1D ECG encoder). Features are binary: a diagnosis category (ICD-10-CM, first three
-characters) or a drug class (ATC level 4) recorded in the lookback window before index. Codes that
+characters) or a drug class (ATC level 4) recorded in the lookback window before index (the index
+day itself excluded unless `include_index_day`). Codes that
 define a condition label are never features (C.LEAKY_CODE_PREFIXES), and a feature is kept only if
 at least `min_count` training women have it (11 = MCP's minimum cell size). Lab results are not
 features here: they have their own stream.
@@ -51,12 +52,17 @@ def feature_key(ttype: str, code: str) -> str | None:
     return None
 
 
-def featurize(tokens: pd.DataFrame, person_ids, lookback_days: int = 365) -> dict[int, set[str]]:
-    """person_id -> set of feature keys from her EHR tokens on days [-lookback, 0]."""
+def featurize(tokens: pd.DataFrame, person_ids, lookback_days: int = 365,
+              include_index_day: bool = False) -> dict[int, set[str]]:
+    """person_id -> set of feature keys from her EHR tokens on days [-lookback, -1] (or up to day 0
+    with `include_index_day`). The index day is left out by default: codes recorded at the index
+    visit itself (an MI or angina code at an acute presentation) carry the clinician's conclusion
+    about that visit, which is close to the label the model is meant to predict."""
     out = {int(p): set() for p in person_ids}
     if tokens is None or not len(tokens):
         return out
-    t = tokens[tokens.ttype.isin(["DX", "RX"]) & tokens.rel_day.between(-lookback_days, 0)]
+    last = 0 if include_index_day else -1
+    t = tokens[tokens.ttype.isin(["DX", "RX"]) & tokens.rel_day.between(-lookback_days, last)]
     keys = [feature_key(a, b) for a, b in zip(t.ttype, t.code)]
     for pid, k in zip(t.person_id, keys):
         if k is not None and int(pid) in out:
@@ -80,6 +86,7 @@ class EHRModel:
     min_class: int = 5                # fewer positives (or negatives) -> constant score
     n_folds: int = 5
     seed: int = 0
+    include_index_day: bool = False   # the EHR window the features were built with (see featurize)
     xgb: dict = field(default_factory=lambda: {"n_estimators": 200, "max_depth": 4, "learning_rate": 0.05,
                                                "subsample": 0.8, "colsample_bytree": 0.8})
     features: list[str] = field(default_factory=list)
@@ -189,12 +196,14 @@ class EHRModel:
     # ---------------------------------------------------------------- export
     def to_json(self) -> str:
         return json.dumps({"kind": self.kind, "features": self.features, "score_names": SCORE_NAMES,
-                           "min_count": self.min_count, "models": self.models})
+                           "min_count": self.min_count, "include_index_day": self.include_index_day,
+                           "models": self.models})
 
     @classmethod
     def from_json(cls, s: str) -> "EHRModel":
         d = json.loads(s)
-        return cls(kind=d["kind"], min_count=d["min_count"], features=d["features"], models=d["models"])
+        return cls(kind=d["kind"], min_count=d["min_count"], features=d["features"], models=d["models"],
+                   include_index_day=bool(d.get("include_index_day", False)))
 
 
 def _xgb_margin(raw: str, X) -> np.ndarray:

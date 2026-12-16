@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 from dataclasses import dataclass, field
 
@@ -54,8 +55,10 @@ import numpy as np
 import pandas as pd
 
 from .echo import T_ED, T_ES, T_VIEW, VIEWS, item_id as clip_id
-from .phenotype import task_name, wilson
+from .phenotype import spot_checks_needed, task_name, wilson
 from .store import AnnotationStore
+
+log = logging.getLogger("annotate.audit")
 
 VERDICTS = ("agree", "disagree", "uncertain")
 AUTO_MODES = ("triage", "replace", "assisted")  # the automatic audit is required; there is no "off"
@@ -163,6 +166,12 @@ class LabelAudit:
         a = cfg.audit or {}
         if not a.get("data_scientists") or not a.get("cardiologists"):
             raise ValueError("list audit.data_scientists and audit.cardiologists in config/study.yaml")
+        target, k = float(a.get("spot_check_target", 0.95)), int(a.get("spot_check_min", 20))
+        if k < spot_checks_needed(target):
+            log.warning("audit: spot_check_target %.2f needs at least %d spot-checks per group to be "
+                        "reachable; spot_check_min is %d, so report 09d cannot pass even with perfect "
+                        "agreement. Raise spot_check_min or lower spot_check_target.",
+                        target, spot_checks_needed(target), k)
         return cls(items, store, list(a["data_scientists"]), list(a["cardiologists"]),
                    spot_check_fraction=float(a.get("spot_check_fraction", 0.10)),
                    spot_check_min=int(a.get("spot_check_min", 20)),
@@ -577,11 +586,16 @@ class LabelAudit:
                 "spot_check_agreement": round(spot_ok / len(spot), 3) if len(spot) else None,
                 "spot_ci_low": lo, "spot_ci_high": hi,
                 "spot_check_pass": (bool(lo >= spot_check_target) if len(spot) and not math.isnan(lo) else None),
+                # with every check agreeing, the Wilson lower bound is n / (n + z^2): the target is
+                # out of reach below this many spot-checks, however good the labels are
+                "spot_checks_needed": spot_checks_needed(spot_check_target),
+                "target_reachable": len(spot) >= spot_checks_needed(spot_check_target),
                 "final": int(g.final_value.notna().sum()), "pending": int(g.final_value.isna().sum()),
             })
         out = pd.DataFrame(rows).astype(object)
         counts = [c for c in out.columns if c not in ("group", "tier1_by", "tier1_agreement", "spot_check_agreement",
-                                                      "spot_ci_low", "spot_ci_high", "spot_check_pass")]
+                                                      "spot_ci_low", "spot_ci_high", "spot_check_pass",
+                                                      "spot_checks_needed", "target_reachable")]
         for c in counts:
             v = pd.to_numeric(out[c], errors="coerce")
             out.loc[(v > 0) & (v < min_cell), c] = f"<{min_cell}"

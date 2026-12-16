@@ -86,7 +86,8 @@ class Predictor:
         tokens = pd.DataFrame([{"person_id": 0, "ttype": c.get("type"), "code": c.get("code"),
                                 "rel_day": -int(c.get("daysBeforeIndex", 0))} for c in codes],
                               columns=["person_id", "ttype", "code", "rel_day"])
-        X = self.pre.ehr.matrix(featurize(tokens, [0], self.contract.get("lookback_days", 365)), [0])
+        X = self.pre.ehr.matrix(featurize(tokens, [0], self.contract.get("lookback_days", 365),
+                                          bool(self.contract.get("ehr_include_index_day", False))), [0])
         ehr_scores, ehr_present = self.pre.ehr.scores(X).astype(np.float32), self.pre.ehr.present(X)
         labs = self.pre.labs.transform(meas, [0])[0]
         if len(labs) == 0:

@@ -59,6 +59,36 @@ def threshold_for_sensitivity(y, p, target):
     return float(pos[min(k, len(pos) - 1)])
 
 
+# Labels that are copies of another label by design: reported once, marked as an alias.
+ALIASES = {"fmd_trigger": "SCAD"}   # y_fmd_trigger = y_SCAD (mcp_adapter.labels.fmd_trigger_labels)
+
+
+def youden_threshold(y, p):
+    """Cut-off that maximises sensitivity + specificity - 1. Does not depend on prevalence, so a
+    rare outcome (CMD/INOCA, FMD at 0.2-0.6%) still gets a usable operating point; a fixed 0.5 on a
+    rare outcome flags almost no one."""
+    y = np.asarray(y) > 0.5
+    if y.all() or (~y).all():
+        return 0.5
+    from sklearn.metrics import roc_curve
+    fpr, tpr, thr = roc_curve(y, p)
+    j = int(np.argmax(tpr - fpr))
+    return float(min(thr[j], 1.0))
+
+
+def operating_threshold(y, p, metric, target, sensitivity_margin: float = 0.0):
+    """The validation operating point for one task.
+    - sensitivity target: aim `sensitivity_margin` above it on validation (capped at 0.99), so the
+      target still holds on test despite sampling noise in a small validation set;
+    - accuracy target: 0.5 (accuracy is the metric, so the calibrated cut-off);
+    - AUROC target or no target: Youden's J."""
+    if metric == "sensitivity" and target is not None:
+        return threshold_for_sensitivity(y, p, min(target + sensitivity_margin, 0.99))
+    if metric == "accuracy":
+        return 0.5
+    return youden_threshold(y, p)
+
+
 def binary_metrics(y, p, thr) -> dict:
     y = y.astype(int); pred = (p >= thr).astype(int)
     tp, fn = int(((pred == 1) & (y == 1)).sum()), int(((pred == 0) & (y == 1)).sum())
@@ -80,14 +110,17 @@ def _tasks(df):
 
 
 def evaluate(val: pd.DataFrame, test: pd.DataFrame, n_boot: int = 1000, seed: int = 0,
-             min_cell: int = 11) -> pd.DataFrame:
+             min_cell: int = 11, sensitivity_margin: float = 0.0) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
     rows = []
     for (name, yv, pv, mv), (_, yt, pt, mt) in zip(_tasks(val), _tasks(test)):
         metric, target = TARGETS.get(name, ("auroc", None))
-        thr = threshold_for_sensitivity(yv[mv], pv[mv], target) if metric == "sensitivity" else 0.5
+        thr = operating_threshold(yv[mv], pv[mv], metric, target, sensitivity_margin)
         y, p = yt[mt], pt[mt]
-        r = {"task": name, "target_metric": metric, "target": target, **binary_metrics(y, p, thr)}
+        r = {"task": name, "target_metric": metric, "target": target,
+             "operating_point": ("sensitivity target + margin" if metric == "sensitivity" and target is not None
+                                 else "0.5" if metric == "accuracy" else "Youden"),
+             "alias_of": ALIASES.get(name), **binary_metrics(y, p, thr)}
         # bootstrap CI for AUROC and sensitivity
         aucs, sens = [], []
         for _ in range(n_boot):

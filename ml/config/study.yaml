@@ -187,7 +187,9 @@ audit:
   tier1_per_item: 1                # data scientists per item (2 = double audit; their disagreements go to tier 2)
   spot_check_fraction: 0.10        # share of tier-1-accepted items re-labelled blind by the cardiologist
   spot_check_min: 20               # at least this many spot-checks per audit
-  spot_check_target: 0.95          # pass when the spot-check agreement's 95% CI lower bound reaches this
+  spot_check_target: 0.95          # pass when the spot-check agreement's 95% CI lower bound reaches this.
+                                   #   Reachable only with enough checks per group, even at 100% agreement:
+                                   #   0.95 needs 73, 0.90 needs 35, 0.85 needs 22 (report 09d: spot_checks_needed)
   # Automatic audit (annotate.auto_audit): REQUIRED, right after automatic labelling and before the
   # data-scientist and cardiologist audits; neither tier opens until every item has a verdict. It
   # checks each label against independent evidence (notes, procedures, reported LVEF; a second view
@@ -290,6 +292,14 @@ model:
     C: 1.0                         # logistic: inverse regularisation strength
     min_count: 11                  # a code group is a feature only if >= 11 training women have it
     n_folds: 5                     # out-of-fold scores for training women
+    include_index_day: false       # false: EHR codes from days [-lookback, -1]; codes recorded at the
+                                   #   index visit itself are left out (they can encode the diagnosis)
+
+evaluation:
+  # Operating points are chosen on validation and applied unchanged to test (thresholds.json).
+  # Sensitivity targets: aim this much above the target on validation, so it still holds on test.
+  # Accuracy target: 0.5. AUROC target or none (MACE, Takotsubo, CMD/INOCA, FMD): Youden's J.
+  sensitivity_margin: 0.02
 
 pretraining:
   # First-time training: there are no prior weights or Phase 1 data, so every encoder is

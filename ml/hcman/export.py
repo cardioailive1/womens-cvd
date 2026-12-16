@@ -89,7 +89,8 @@ def export(model: HCMAN, out: Path, opset: int = 17, ehr_model=None) -> dict:
                 "risk_tiers": ["LOW", "MODERATE", "HIGH", "CRITICAL"], "repro_features": FEATURE_NAMES,
                 "labs": LAB_ORDER, "ehr_scores": SCORE_NAMES, "labs_len": LABS_LEN, "echo_views": ECHO_VIEWS, "echo_frames_per_view": model.c.echo_frames,
                 "ecg": {"leads": 12, "fs_hz": 500, "samples": N_SAMPLES},
-                "condition_head": model.c.condition_head, "opset": opset}
+                "condition_head": model.c.condition_head, "opset": opset,
+                "ehr_include_index_day": bool(getattr(ehr_model, "include_index_day", False))}
     (out / "contract.json").write_text(json.dumps(contract, indent=2))
     if ehr_model is not None:            # the tabular EHR model: feature list + coefficients or trees
         (out / "ehr_model.json").write_text(ehr_model.to_json())
