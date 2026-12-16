@@ -141,7 +141,7 @@ def test_mock_audit_rehearsal(kit, tmp_path):
         else:
             card.submit(value=gold)
     rep = audit.report(min_cell=1)
-    assert set(rep.tier1_by) == {"auto", "human"}
+    assert set(rep.tier1_by) == {"auto", "human", "all"}           # "all": the pooled pass row
 
 
 def test_cli_and_config(tmp_path):

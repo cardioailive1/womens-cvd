@@ -114,6 +114,10 @@ def test_two_tier_flow(pheno):
     assert r.disagreements_auto_upheld == 0                                # DS were right every time
     assert r.spot_checks_done == counts.get("spot-check", 0)
     assert 0 <= r.spot_check_agreement <= 1
+    pooled = rep[rep.group == "ALL (pooled)"].iloc[0]               # pass basis: all checks pooled
+    per = rep[rep.group != "ALL (pooled)"]
+    assert pooled.spot_checks_done == per.spot_checks_done.sum()
+    assert pooled.spot_checks_agree == per.spot_checks_agree.sum()
 
     from annotate.audit import phenotype_validation
     val = phenotype_validation(audit, sample, min_cell=1)
@@ -134,6 +138,17 @@ def test_suppression_in_report(pheno):
     audit.submit_tier1(r, "phenotype:SCAD", "agree", "ds_ana")
     rep = audit.report(min_cell=11)
     assert rep.tier1_reviews.iloc[0] == "<11" and rep.tier1_agreement.iloc[0] == "suppressed"
+    assert rep.group.iloc[-1] == "ALL (pooled)"
+
+
+def test_pooled_row_passes_where_small_groups_cannot():
+    from annotate.phenotype import wilson
+    # the first audit's spot-checks (16 Dec 2026): no group has 22, together 100 of 103 agree
+    groups = {"CMD_INOCA": (11, 11), "FMD": (14, 14), "PPCM": (13, 14), "PREECLAMPSIA_CVD": (16, 16),
+              "SCAD": (17, 19), "TAKOTSUBO": (14, 14), "postpartum_cvd": (15, 15)}
+    assert all(wilson(k, n)[0] < 0.85 for k, n in groups.values())
+    k = sum(v[0] for v in groups.values()); n = sum(v[1] for v in groups.values())
+    assert (k, n) == (100, 103) and wilson(k, n)[0] >= 0.85
 
 
 def test_echo_values_compare_with_frame_tolerance():
