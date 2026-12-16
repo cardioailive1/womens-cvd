@@ -53,7 +53,7 @@ def resolve_loinc(be: Backend, cfg: StudyConfig) -> pd.DataFrame:
     df = be.sql(
         f"SELECT c.concept_id, c.concept_code, m.item FROM {cfg.vocab_schema}.concept c "
         f"JOIN hcman_loinc_map m ON c.concept_code = m.code "
-        f"WHERE c.vocabulary_id = 'LOINC'"
+        f"WHERE c.vocabulary_id IN ('LOINC', 'SNOMED')"   # SNOMED: vitals such as pulse rate 78564009
     )
     be.register(df, "hcman_loinc")
     return df
@@ -151,13 +151,24 @@ WHERE p.gender_concept_id = {C.FEMALE_GENDER_CONCEPT_ID}
 def persons(be: Backend, cfg: StudyConfig, person_view: str | None = None) -> pd.DataFrame:
     cdm = cfg.cdm_schema
     join = f"JOIN {person_view} pv ON pv.person_id = p.person_id" if person_view else ""
+    # Site: person.care_site_id when filled; otherwise the woman's most-visited care site
+    # (Mayo OMOP leaves person.care_site_id empty but fills visit_occurrence.care_site_id).
+    # Ties go to the lower care_site_id so the result is the same on every run.
     return be.sql(f"""
 SELECT p.person_id, p.year_of_birth, p.race_concept_id, p.ethnicity_concept_id,
-       p.care_site_id, cs.care_site_name,
+       COALESCE(p.care_site_id, vs.care_site_id) AS care_site_id, cs.care_site_name,
        op.observation_period_start_date AS obs_start, op.observation_period_end_date AS obs_end,
        d.death_date, d.cause_concept_id
 FROM {cdm}.person p {join}
-LEFT JOIN {cdm}.care_site cs ON cs.care_site_id = p.care_site_id
+LEFT JOIN (
+  SELECT person_id, care_site_id FROM (
+    SELECT person_id, care_site_id,
+           ROW_NUMBER() OVER (PARTITION BY person_id ORDER BY COUNT(*) DESC, care_site_id) AS rn
+    FROM {cdm}.visit_occurrence
+    WHERE care_site_id IS NOT NULL
+    GROUP BY person_id, care_site_id) ranked
+  WHERE rn = 1) vs ON vs.person_id = p.person_id
+LEFT JOIN {cdm}.care_site cs ON cs.care_site_id = COALESCE(p.care_site_id, vs.care_site_id)
 LEFT JOIN {cdm}.observation_period op ON op.person_id = p.person_id
 LEFT JOIN {cdm}.death d ON d.person_id = p.person_id
 WHERE p.gender_concept_id = {C.FEMALE_GENDER_CONCEPT_ID}

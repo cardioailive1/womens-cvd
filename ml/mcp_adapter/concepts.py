@@ -89,7 +89,7 @@ LABS: dict[str, dict] = {
 LAB_ORDER: list[str] = list(LABS)
 
 VITALS: dict[str, list[str]] = {
-    "sbp": ["8480-6"], "dbp": ["8462-4"], "heart_rate": ["8867-4"],
+    "sbp": ["8480-6"], "dbp": ["8462-4"], "heart_rate": ["8867-4", "78564009"],   # 78564009: SNOMED pulse rate (Mayo)
     "bmi": ["39156-5"], "weight": ["29463-7"],
 }
 
