@@ -23,7 +23,7 @@ ATC = ["C07AB", "C09AA", "B01AC", "L01DB", "L01FD"]
 UNITS = ["pg/mL", "ng/L", "mg/dL", "mmol/L", "g/dL", "10*3/uL", "mm[Hg]", "/min", "kg/m2"]
 
 
-def build(seed: int = 7, n_women: int = 900, n_men: int = 60):
+def build(seed: int = 7, n_women: int = 900, n_men: int = 60, n_acute: int = 400):
     rng = np.random.default_rng(seed)
     cid = iter(range(1000, 10**7))
     concept, code2id = [], {}
@@ -53,6 +53,7 @@ def build(seed: int = 7, n_women: int = 900, n_men: int = 60):
     profiles = (["scad"] * 90 + ["tako"] * 80 + ["pp"] * 140 + ["preg"] * 120 + ["prior_pe"] * 110
                 + ["pcos"] * 120)
     profiles += ["bg"] * (n_women - len(profiles))
+    profiles += ["acute"] * n_acute          # acute presentations without SCAD / Takotsubo (stratum G)
 
     def visit(pid, d, kind=9202):
         v = next(vid); visits.append((v, pid, kind, d)); return v
@@ -88,7 +89,9 @@ def build(seed: int = 7, n_women: int = 900, n_men: int = 60):
     for pid, prof in enumerate(profiles + ["man"] * n_men, start=1):
         gender = 8507 if prof == "man" else 8532
         age0 = {"scad": 45, "tako": 64, "pp": 31, "preg": 36, "prior_pe": 40, "pcos": 33,
-                "bg": 50, "man": 55}[prof] + int(rng.integers(-5, 6))
+                "bg": 50, "man": 55, "acute": 45}[prof] + int(rng.integers(-5, 6))
+        if prof == "acute" and rng.random() < .5:
+            age0 += 19                       # half near the SCAD ages, half near the Takotsubo ages
         t0 = base + pd.Timedelta(days=int(rng.integers(500, 2600)))   # anchor event
         yob = t0.year - age0
         race = int(rng.choice([8527, 8516, 8515, 0], p=[.7, .14, .08, .08]))
@@ -149,6 +152,17 @@ def build(seed: int = 7, n_women: int = 900, n_men: int = 60):
             if rng.random() < .3: workup(pid, t0)
             if rng.random() < .05: dx(pid, "C50.911", t0 - pd.Timedelta(days=700)); drug_rows.append(
                 (pid, drugs["doxorubicin"], t0 - pd.Timedelta(days=600)))
+        elif prof == "acute":
+            workup(pid, t0, trop=600)
+            r = rng.random()
+            if r < .55:                                   # route 1: ACS code
+                dx(pid, "I21.4", t0, 9201)
+            elif r < .9:                                  # route 2: chest pain with troponin that day
+                dx(pid, "R07.9", t0, 9203); lab(pid, "89579-7", t0, 300.0, "ng/L")
+            else:                                         # chest pain, troponin only weeks later: not acute
+                dx(pid, "R07.9", t0 + pd.Timedelta(days=200), 9202)
+            if rng.random() < .05:
+                dx(pid, "I77.3", t0 - pd.Timedelta(days=400))   # FMD ever -> not a comparator
         elif prof == "man":
             dx(pid, "I25.42", t0, 9201); workup(pid, t0)
         if prof == "scad" and rng.random() < .03:

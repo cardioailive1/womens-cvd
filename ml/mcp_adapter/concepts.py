@@ -69,6 +69,14 @@ OUTCOMES: dict[str, list[str]] = {
 ATYPICAL_SYMPTOMS = ["R53.83", "R53.1", "R11%", "R68.84", "M54.6", "M54.9", "R10.13", "R06.0%"]
 CHEST_PAIN = ["R07%", "I20.9"]
 
+# Comparator stratum G (comparator group proposal, approved 16 Dec 2026): acute cardiac
+# presentations without the disease-anchored conditions, so SCAD / Takotsubo are judged against
+# women who presented the same way. Route 1: an ACS code; route 2: a chest-pain code on a day
+# with a troponin result. Women with any of the excluded condition codes, ever, are left out.
+COMPARATOR_ACS_GROUP = "out_acs"                  # I20.0, I21, I22, I24
+COMPARATOR_CHEST_PAIN_GROUP = "sym_chest_pain"    # R07, I20.9
+COMPARATOR_EXCLUDE_GROUPS = ["cond_SCAD", "cond_TAKOTSUBO", "cond_CMD_INOCA", "cond_FMD"]
+
 # Exclusions
 EXCLUSIONS = ["Q20%", "Q21%", "Q22%", "Q23%", "Q24%", "Q25%", "Q26%", "Q27%", "Q28%", "Z94.1"]
 
@@ -108,6 +116,7 @@ UNIT_CONVERSIONS: dict[str, dict[str, float]] = {
 # --------------------------------------------------------------------------------------
 CARDIAC_EVAL_LOINC = (LABS["bnp"]["loinc"] + LABS["nt_probnp"]["loinc"]
                       + LABS["troponin_i"]["loinc"] + LABS["troponin_t"]["loinc"])
+TROPONIN_LOINC = LABS["troponin_i"]["loinc"] + LABS["troponin_t"]["loinc"]
 # CPT4 procedure codes: ECG (93000-93010), TTE (93303-93308, 93350-93352)
 CARDIAC_EVAL_CPT = ["93000", "93005", "93010", "93303", "93304", "93306", "93307",
                     "93308", "93350", "93351", "93352"]

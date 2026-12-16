@@ -117,6 +117,7 @@ STRATUM_GROUPS = [
     "repro_pcos", "repro_endometriosis", "repro_sle", "repro_ra",
     "cond_SCAD", "cond_FMD", "cond_TAKOTSUBO", "cond_CMD_INOCA", "cond_PPCM",
     "cond_PREECLAMPSIA_CVD", "excl",
+    "out_acs", "sym_chest_pain",           # comparator stratum G
 ]
 
 
@@ -126,13 +127,16 @@ def stratum_events(be: Backend, cfg: StudyConfig) -> pd.DataFrame:
 
 
 def cardiac_eval_events(be: Backend, cfg: StudyConfig) -> pd.DataFrame:
-    """Dates of ECGs, echos (CPT4) and troponin/BNP draws, for women — index anchors."""
+    """Dates of ECGs, echos (CPT4) and troponin/BNP draws, for women — index anchors.
+    kind: 'troponin' | 'lab' (BNP / NT-proBNP) | 'proc' (ECG, echo)."""
     cdm, voc = cfg.cdm_schema, cfg.vocab_schema
     loinc = ", ".join(_q(c) for c in C.CARDIAC_EVAL_LOINC)
+    trop = ", ".join(_q(c) for c in C.TROPONIN_LOINC)
     cpt = ", ".join(_q(c) for c in C.CARDIAC_EVAL_CPT)
     sql = f"""
 SELECT DISTINCT person_id, event_date, kind FROM (
-  SELECT m.person_id, CAST(m.measurement_date AS DATE) AS event_date, 'lab' AS kind
+  SELECT m.person_id, CAST(m.measurement_date AS DATE) AS event_date,
+         CASE WHEN c.concept_code IN ({trop}) THEN 'troponin' ELSE 'lab' END AS kind
   FROM {cdm}.measurement m JOIN {voc}.concept c ON c.concept_id = m.measurement_concept_id
   WHERE c.vocabulary_id = 'LOINC' AND c.concept_code IN ({loinc})
   UNION ALL

@@ -264,6 +264,18 @@ sampling:
     F_prior_preeclampsia: 150
   take_all_available: true       # use every eligible woman, not just the targets
   max_per_stratum: null          # cap (e.g. 5000) to bound compute; null = no cap
+  # Stratum G, acute comparators (comparator group proposal, approved 16 Dec 2026 by the study
+  # lead, the cardiologist and the data scientist). Women with an acute cardiac presentation and no
+  # SCAD, Takotsubo, CMD/INOCA or FMD code ever, indexed like strata C and D (earliest cardiac
+  # evaluation in the 30 days before the presentation), frequency-matched to the C and D cases.
+  # G ranks last: a woman who qualifies for another stratum stays in it.
+  comparator:
+    enabled: true
+    routes: [acs, chest_pain_troponin]   # ACS code (I20.0, I21, I22, I24) | chest-pain code (R07, I20.9)
+    troponin_window_days: 1              #   with a troponin result within this many days
+    per_case: 3                          # comparators per case in strata C and D
+    match_on: [age_band, index_year, site]
+    age_band_years: 5
 
 splits:
   scheme: site_and_time          # site_and_time | random_patient
@@ -282,6 +294,8 @@ privacy:
 
 model:
   condition_head: multilabel     # multilabel (sigmoid, recommended) | softmax (as in the form)
+  held_back_conditions: [CMD_INOCA]   # trained without, and kept out of the targets reported to MCP
+                                     #   (comparator group proposal D4: 115 cases, no chronic comparator yet)
   size: full                     # full (form spec) | small (smoke tests)
   freeze_imaging_backbones_epochs: 5
   # Stream 1 is a MobileNet1D ECG encoder (hcman.model; ~1.0M parameters). Stream 3 is a tabular
@@ -300,6 +314,11 @@ evaluation:
   # Sensitivity targets: aim this much above the target on validation, so it still holds on test.
   # Accuracy target: 0.5. AUROC target or none (MACE, Takotsubo, CMD/INOCA, FMD): Youden's J.
   sensitivity_margin: 0.02
+  # Leakage check beside every outcome (comparator group proposal D5): the AUROC a woman's
+  # presentation group alone reaches. Acute strata count as one group ("acute"); the model should beat
+  # it by at least baseline_margin. SCAD and Takotsubo are also scored among acute presenters only.
+  acute_strata: [C_scad_fmd, D_postmeno_takotsubo_cmd, G_acute_comparator]
+  baseline_margin: 0.02
 
 pretraining:
   # First-time training: there are no prior weights or Phase 1 data, so every encoder is

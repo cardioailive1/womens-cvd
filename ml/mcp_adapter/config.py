@@ -49,6 +49,7 @@ class StudyConfig:
     stratum_targets: dict[str, int] = field(default_factory=dict)
     take_all_available: bool = True
     max_per_stratum: int | None = None
+    comparator: dict = field(default_factory=dict)
 
     split_scheme: str = "site_and_time"
     test_fraction: float = 0.15
@@ -61,6 +62,7 @@ class StudyConfig:
     report_dir: str = "reports"
 
     condition_head: str = "multilabel"
+    held_back_conditions: list = field(default_factory=list)
     model_size: str = "full"
     freeze_imaging_backbones_epochs: int = 5
 
@@ -112,6 +114,7 @@ class StudyConfig:
             stratum_targets=smp.get("stratum_targets", {}),
             take_all_available=smp.get("take_all_available", True),
             max_per_stratum=smp.get("max_per_stratum"),
+            comparator=smp.get("comparator") or {},
             split_scheme=sp.get("scheme", "site_and_time"),
             test_fraction=sp.get("test_fraction", 0.15),
             val_fraction=sp.get("val_fraction", 0.15),
@@ -121,6 +124,7 @@ class StudyConfig:
             min_cell_size=pv.get("min_cell_size", 11),
             report_dir=pv.get("report_dir", "reports"),
             condition_head=m.get("condition_head", "multilabel"),
+            held_back_conditions=list(m.get("held_back_conditions") or []),
             model_size=m.get("size", "full"),
             freeze_imaging_backbones_epochs=m.get("freeze_imaging_backbones_epochs", 5),
         )

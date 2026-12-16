@@ -72,7 +72,7 @@ def example_inputs(c: HCMANConfig, B: int = 1, E: int = LABS_LEN):
             torch.zeros(B, E, 3), torch.ones(B, E, dtype=torch.bool), torch.zeros(B, len(FEATURE_NAMES)))
 
 
-def export(model: HCMAN, out: Path, opset: int = 17, ehr_model=None) -> dict:
+def export(model: HCMAN, out: Path, opset: int = 17, ehr_model=None, held_back=()) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     w = InferenceWrapper(model)
     x = example_inputs(model.c)
@@ -90,7 +90,9 @@ def export(model: HCMAN, out: Path, opset: int = 17, ehr_model=None) -> dict:
                 "labs": LAB_ORDER, "ehr_scores": SCORE_NAMES, "labs_len": LABS_LEN, "echo_views": ECHO_VIEWS, "echo_frames_per_view": model.c.echo_frames,
                 "ecg": {"leads": 12, "fs_hz": 500, "samples": N_SAMPLES},
                 "condition_head": model.c.condition_head, "opset": opset,
-                "ehr_include_index_day": bool(getattr(ehr_model, "include_index_day", False))}
+                "ehr_include_index_day": bool(getattr(ehr_model, "include_index_day", False)),
+                # conditions the model was trained without: their scores are not to be shown
+                "held_back_conditions": list(held_back)}
     (out / "contract.json").write_text(json.dumps(contract, indent=2))
     if ehr_model is not None:            # the tabular EHR model: feature list + coefficients or trees
         (out / "ehr_model.json").write_text(ehr_model.to_json())
@@ -110,7 +112,8 @@ def main(argv=None):
     if pre_path.exists():
         from .data import Preprocessors
         ehr = Preprocessors.load(pre_path).ehr
-    export(m, out, ehr_model=ehr)
+    hb = Path(a.run) / "held_back.json"
+    export(m, out, ehr_model=ehr, held_back=json.loads(hb.read_text()) if hb.exists() else ())
     import shutil
     for f in ("preprocessors.pkl", "thresholds.json"):
         if (Path(a.run) / f).exists():

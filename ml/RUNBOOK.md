@@ -350,6 +350,8 @@ t = build_study(be, cfg, f"{WB}/hcman_study")
 t["cohort"].stratum.value_counts(), t["cohort"].split.value_counts()
 ```
 
+**Comparator stratum G (approved 16 Dec 2026).** Strata C and D hold only women with SCAD, Takotsubo or CMD, indexed at the acute visit before the diagnosis, so on the first run their outcomes could be told apart from routine visits by the presentation alone (stratum alone: SCAD AUROC 0.998). Stratum G adds women with an acute presentation (an ACS code, or a chest-pain code with a troponin within a day) and no SCAD, Takotsubo, CMD/INOCA or FMD code ever, indexed the same way and frequency-matched 3 per C/D case on 5-year age band, index year and site (`sampling.comparator`). G ranks last, so every woman already in A–F keeps her stratum and her labels; the comparators are new women. Report 02 shows the pool, the number wanted and the shortfall where a matching cell ran out. `cohort.comparator_route` says which route qualified each comparator. No new spot-check is done for G: its women are labelled by the audited rules.
+
 Row-level tables land in `$WB/hcman_study/` and must stay there. Review each report before moving on:
 
 | Report | Check | Red flag |
@@ -546,6 +548,8 @@ Goal: a written accept / reject decision based on the test reports, made once. T
 | Atypical presentation | Sensitivity ≥ 80% | Same as sensitivity tasks |
 | FMD screening trigger | Sensitivity ≥ 95% | Same |
 | Risk tier | None in the form | Quadratic-weighted kappa with its CI, exact accuracy, and AUROC for High-or-Critical vs the rest; agree a limit with the clinical lead before the run |
+
+**Leakage check in report 10.** Every outcome also gets `auroc_presentation_baseline`: the AUROC a woman's presentation group alone reaches (her stratum, with strata C, D and G merged into one "acute" group, `evaluation.acute_strata`), the model's gain over it, and `flag_not_beating_baseline` when the gain is under `evaluation.baseline_margin` (0.02). A flagged outcome is not reported as a result. SCAD and Takotsubo also get `auroc_acute`, scored among acute presenters only (strata C, D and G): that is their headline figure. CMD/INOCA is held back (`model.held_back_conditions`): trained without, scored but marked `held_back` with no target, and left out of the app response.
 
 **Read `11_fairness.csv`.** PPCM false-negative rate and MACE AUROC for Black and non-Black women. A gap of more than 5 percentage points in PPCM FNR, or 0.05 in MACE AUROC (proposed limits; agree them before the run), is a reject reason or a reason to raise the fairness weight (`--fair-weight`, default 0.3) and rerun from Step 6.
 
