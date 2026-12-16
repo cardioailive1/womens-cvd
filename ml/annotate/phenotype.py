@@ -139,6 +139,27 @@ WHERE {d('x.note_date')} BETWEEN {lo} AND {hi}""")
     return {"diagnoses": dx, "procedures": px, "labs": labs, "notes": notes}
 
 
+def _review_join(cfg: StudyConfig, name: str, src: dict, default: str) -> tuple[str, str]:
+    """JOIN clause and person_id expression linking report table `r` to the review women.
+
+    person_key: person_id (OMOP id in the table) | clinic_number (PATIENT_CLINIC_NUMBER, mapped through
+    platform.person_map) | patient_dk (PATIENT_DK, through DIM_PATIENT to the clinic number)."""
+    key, col = src.get("person_key", default), f"r.{src['person_column']}"
+    if key in ("clinic_number", "patient_dk"):                        # Mayo-native patient keys
+        from mcp_adapter.imaging_sources import person_join
+        if key == "patient_dk":
+            dim = cfg.dim_patient
+            mc = f"dp.{dim['clinic_number_column']}"
+            hop = f"JOIN {dim['table']} dp ON dp.{dim['dk_column']} = {col} "
+        else:
+            mc, hop = col, ""
+        return (f"{hop}{person_join(cfg, 'pm', mc)} JOIN {REVIEW_VIEW} w ON w.person_id = pm.person_id",
+                "pm.person_id")
+    if key == "person_id":
+        return f"JOIN {REVIEW_VIEW} w ON w.person_id = {col}", col
+    raise ValueError(f"reports.{name}.person_key must be person_id, clinic_number or patient_dk, not {key!r}")
+
+
 def report_notes(be: Backend, cfg: StudyConfig, name: str, src: dict, lo: int, hi: int) -> pd.DataFrame:
     """Free-text reports from a Mayo-native table (e.g. echo notes, radiology reports, signed ECG
     reports) configured under `reports:` in study.yaml. Skipped, not failed, until all four columns
@@ -154,21 +175,7 @@ def report_notes(be: Backend, cfg: StudyConfig, name: str, src: dict, lo: int, h
         return empty
     d = days_between(cfg.dialect, f"r.{src['date_column']}", "w.index_date")
     try:
-        key = src.get("person_key", "person_id")
-        if key in ("clinic_number", "patient_dk"):                    # Mayo-native patient keys
-            from mcp_adapter.imaging_sources import person_join
-            if key == "patient_dk":
-                dim = cfg.dim_patient
-                mc = f"dp.{dim['clinic_number_column']}"
-                hop = f"JOIN {dim['table']} dp ON dp.{dim['dk_column']} = r.{src['person_column']} "
-            else:
-                mc, hop = f"r.{src['person_column']}", ""
-            join = f"{hop}{person_join(cfg, 'pm', mc)} JOIN {REVIEW_VIEW} w ON w.person_id = pm.person_id"
-            pid = "pm.person_id"
-        elif key == "person_id":
-            join, pid = f"JOIN {REVIEW_VIEW} w ON w.person_id = r.{src['person_column']}", f"r.{src['person_column']}"
-        else:
-            raise ValueError(f"reports.{name}.person_key must be person_id, clinic_number or patient_dk, not {key!r}")
+        join, pid = _review_join(cfg, name, src, "person_id")
         text = f"CAST(r.{src['text_column']} AS STRING)"
         if src.get("extra_text_column"):
             text = (f"CONCAT(COALESCE({text}, ''), ' ', "
@@ -192,7 +199,8 @@ def echo_result_notes(be: Backend, cfg: StudyConfig, name: str, src: dict, lo: i
     """Structured echo LVEF as note rows ("LVEF 35%") so the automatic audit and reviewers see it
     beside the free text. MCP (28 Oct 2026): pick the LVEF result types in DIM_ECHO_TEST_RESULT_TYPE
     by ECHO_TEST_RESULT_NAME / ECHO_TEST_RESULT_DESCRIPTION; the value is FACT_ECHO_RESULTS.
-    ECHO_RESULT_VALUE. A study can carry several LVEFs (biplane, visual, 3-D): each is kept with
+    ECHO_RESULT_VALUE. person_key as in report_notes (default clinic_number; FACT_ECHO_RESULTS on
+the platform is keyed by PATIENT_DK). A study can carry several LVEFs (biplane, visual, 3-D): each is kept with
     its result name in the title. Skipped, not failed, until every column is configured."""
     from mcp_adapter.backend import regex_match
     empty = pd.DataFrame(columns=["person_id", "rel_day", "title", "text"])
@@ -207,13 +215,7 @@ def echo_result_notes(be: Backend, cfg: StudyConfig, name: str, src: dict, lo: i
     if src.get("exclude_pattern"):
         cond.append(f"NOT {regex_match(cfg.dialect, label, src['exclude_pattern'])}")
     try:
-        from mcp_adapter.imaging_sources import person_join
-        if src.get("person_key", "clinic_number") == "clinic_number":
-            join = (f"{person_join(cfg, 'pm', 'r.' + src['person_column'])} "
-                    f"JOIN {REVIEW_VIEW} w ON w.person_id = pm.person_id")
-            pid = "pm.person_id"
-        else:
-            join, pid = f"JOIN {REVIEW_VIEW} w ON w.person_id = r.{src['person_column']}", f"r.{src['person_column']}"
+        join, pid = _review_join(cfg, name, src, "clinic_number")   # FACT_ECHO_RESULTS: patient_dk
         key = src["result_type_key"]
         return be.sql(f"""
 SELECT DISTINCT {pid} AS person_id, {d} AS rel_day,
@@ -223,6 +225,8 @@ FROM {src['results_table']} r
 JOIN {src['result_type_table']} t ON t.{key} = r.{key}
 {join}
 WHERE r.{src['value_column']} IS NOT NULL AND {' AND '.join(cond)} AND {d} BETWEEN {lo} AND {hi}""")
+    except ValueError:
+        raise
     except Exception as e:
         import logging
         logging.getLogger("annotate.phenotype").warning("report source %s skipped: %s", name, e)

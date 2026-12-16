@@ -157,6 +157,7 @@ def build(seed: int = 7, n_women: int = 900, n_men: int = 60):
             deaths.append((pid, t0 + pd.Timedelta(days=int(rng.integers(20, 300))), 0))
 
     D = lambda rows, cols: pd.DataFrame(rows, columns=cols)
+    site_of = {p[0]: p[5] for p in people}
     return {
         "concept": D(concept, ["concept_id", "concept_name", "vocabulary_id", "concept_class_id", "concept_code"]),
         "concept_ancestor": D(anc, ["ancestor_concept_id", "descendant_concept_id"]),
@@ -164,7 +165,10 @@ def build(seed: int = 7, n_women: int = 900, n_men: int = 60):
                              "ethnicity_concept_id", "care_site_id", "person_source_value"]),
         "care_site": D(sites, ["care_site_id", "care_site_name"]),
         "observation_period": D(obs, ["person_id", "observation_period_start_date", "observation_period_end_date"]),
-        "visit_occurrence": D(visits, ["visit_occurrence_id", "person_id", "visit_concept_id", "visit_start_date"]),
+        # visits carry the woman's site, as on the platform (where person.care_site_id is empty)
+        "visit_occurrence": D([(*v, site_of.get(v[1])) for v in visits],
+                              ["visit_occurrence_id", "person_id", "visit_concept_id", "visit_start_date",
+                               "care_site_id"]),
         "condition_occurrence": D(conds, ["person_id", "condition_source_concept_id", "condition_start_date",
                                           "visit_occurrence_id"]),
         "observation": D(observations, ["person_id", "observation_source_concept_id", "observation_date",
