@@ -97,7 +97,7 @@ Everyone who audits needs a workspace account and DUA, and is listed by user nam
 **From MCP's ECG deck (3 Nov 2026):** the cardiologist-signed ECG report is `FACT_ECG.ECG_INTERPRET_FULL_TEXT`, signed in MUSE by a cardiologist, not a fellow; only validated reads reach the platform. `ECG_INTERPRET_EXTENSION_TEXT` holds the cardiologist's own comments. `FACT_ECG` is keyed by `PATIENT_DK` (reached through `DIM_PATIENT`) and has one row per interpretation snippet. These reports are shown to reviewers and read by the automatic audit as the `reports.ecg_reads` source, titled "ECG report (cardiologist-signed)". No ECG model is trained. The audit treats a finding followed by "age undetermined", "old" or "remote" (for example "Inferior MI, old") as historical, not new.
 
 **Model change (3 Nov 2026), approved by MCP for weight export:** stream 1 (ECG) is a MobileNet1D, about 1.0M parameters, in place of the 12-layer ECG transformer. Stream 3 (EHR) is a tabular model, logistic regression by default or XGBoost (`model.ehr_model.kind`), in place of the CardioTransformer.
-- **EHR features:** whether each diagnosis category (ICD-10-CM, three characters) and drug class (ATC level 4) appears in the lookback year. Label codes are never features, and a feature must be held by at least 11 training women.
+- **EHR features:** whether each diagnosis category (ICD-10-CM, three characters) and drug class (ATC level 4) appears in the lookback year, up to the day before index. Codes recorded on the index day itself are left out (`model.ehr_model.include_index_day: false`): at an acute presentation they carry the clinician's conclusion about that visit. Label codes are never features, and a feature must be held by at least 11 training women.
 - **How it feeds HCMAN:** its per-target scores enter as one EHR token. Training women get out-of-fold scores.
 - **Pre-training:** three stages: ECG, echo and labs.
 - **Total size:** about 52M parameters, in line with the form.
@@ -458,6 +458,8 @@ Goal: check the automatic condition labels against the records before training o
 
 **Optional MACE rule.** If the clinical lead wants MI and stroke counted only when they are a primary diagnosis, set `outcomes.mace_primary_diagnosis.mode: fact_diagnosis` in `config/study.yaml`. First fill in the `FACT_DIAGNOSIS` column names from MCP, then rebuild Step 4. Report `04b_mace_primary_diagnosis` shows how many MI and stroke codes were dropped. Compare MACE PPV in report 09c with the rule off and on before choosing; the rule removes history-of and rule-out codes but can miss real events coded as secondary.
 
+**Spot-check size.** Even with every check agreeing, the 95% Wilson lower bound is n / (n + 3.84): `spot_check_target` 0.95 needs 73 spot-checks per group, 0.90 needs 35, 0.85 needs 22. Report 09d shows `spot_checks_needed` and `target_reachable` per group, and the audit logs a warning when `spot_check_min` is below what the target needs. Before the audit, agree either enough spot-checks per group or a lower target reported with its interval.
+
 **Go when:** for every condition and outcome label, PPV is at least 0.80, the spot-check passes (lower 95% bound at least `spot_check_target`) and nothing is pending (proposed limits; agree them before the audit). If PPV falls short, read the notes, tighten that rule in `mcp_adapter/concepts.py` or `mcp_adapter/labels.py` (for SCAD, for example, exclude dissection codes within 2 days after a cardiac catheterisation), rebuild Step 4 and audit a fresh sample. If the spot-check fails, set `tier1_per_item: 2` and audit again; if only the `auto` row fails, step the automatic audit back from `replace` to `triage`, or raise `auto_spot_check_fraction`.
 
 ## Step 5 — Build the pre-training pool and pre-train from scratch
@@ -522,7 +524,9 @@ Goal: the full HCMAN, starting from the pre-trained encoders, trained on the coh
 
 Settings come from the Model Details Form: AdamW at 1e-4 / 3e-4 / 5e-4 (encoders / fusion / heads), batch 32, 500-step warmup then cosine, FP16, gradient clipping 1.0. ECG and echo encoders stay frozen for the first 5 epochs (`model.freeze_imaging_backbones_epochs`).
 
-Outputs per run folder: `hcman_best.pt`, `preprocessors.pkl`, `thresholds.json` (validation operating points), `model_config.json`. Reports per report folder: `10_test_metrics.csv`, `11_fairness.csv`, `12_training_summary.json`.
+Outputs per run folder: `hcman_best.pt`, `preprocessors.pkl`, `thresholds.json` (validation operating points), `model_config.json`.
+
+**Operating points** are chosen on validation and applied unchanged to test, for every outcome. Outcomes with a sensitivity target aim `evaluation.sensitivity_margin` (0.02) above it on validation, so the target still holds on test. Postpartum CVD (accuracy target) uses 0.5. MACE, Takotsubo, CMD/INOCA and FMD (AUROC target or none) use Youden's J, which does not depend on prevalence; a fixed 0.5 on a rare outcome flags almost no one. Report 10 names the rule in `operating_point`. `fmd_trigger` is the SCAD label by design (`alias_of: SCAD`): report it once, with SCAD. Reports per report folder: `10_test_metrics.csv`, `11_fairness.csv`, `12_training_summary.json`.
 
 **Go when:** validation macro-AUROC rose over the first epochs and the run stopped early or reached a plateau; the full model's validation score is at or above the ablation's.
 

@@ -247,6 +247,18 @@ def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
     return (round(c - h, 3), round(c + h, 3))
 
 
+def spot_checks_needed(target: float, z: float = 1.96, cap: int = 100_000) -> int:
+    """Fewest spot-checks for which perfect agreement reaches `target` as the Wilson lower bound
+    (n / (n + z^2)). Fewer than this and the spot-check cannot pass, whatever the labels' quality:
+    0.95 needs 73, 0.90 needs 35, 0.85 needs 22, 0.80 needs 16."""
+    if not 0 < target < 1:
+        return 0 if target <= 0 else cap
+    n = max(1, math.floor(z * z * target / (1 - target)))
+    while n < cap and wilson(n, n, z)[0] < target:
+        n += 1
+    return n
+
+
 def validation_report(sample: pd.DataFrame, store: AnnotationStore, min_cell: int = 11) -> pd.DataFrame:
     """PPV (reviewer agrees on algorithm positives) and NPV (on negatives), 'unsure' excluded."""
     rows = []

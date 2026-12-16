@@ -35,7 +35,7 @@ from mcp_adapter.privacy import write_report
 
 from .data import COND_Y, StudyData, collate
 from .elm import MultiLayerELM
-from .evaluate import TARGETS, evaluate, fairness_table, predict, threshold_for_sensitivity
+from .evaluate import TARGETS, evaluate, fairness_table, operating_threshold, predict
 from .losses import LossWeights, hcman_loss
 from .model import HCMAN, HCMANConfig
 
@@ -183,18 +183,20 @@ def main(argv=None):
     model.load_state_dict(ck["state_dict"])
     pv, pt = predict(model, dl_va, dev, mc.condition_head), predict(model, dl_te, dev, mc.condition_head)
     # operating points chosen on validation, shipped with the model for the app
+    margin = float(cfg.evaluation.get("sensitivity_margin", 0.0))
     thr = {}
-    for name, (metric, target) in TARGETS.items():
-        col = name
-        y, p = pv.get(f"y_{col}"), pv.get(f"p_{col}")
+    names = [c for c in CONDITION_ORDER] + ["mace", "postpartum", "atypical", "fmd_trigger"]
+    for name in names:       # every task gets an operating point, not only those with a form target
+        metric, target = TARGETS.get(name, ("auroc", None))
+        y, p = pv.get(f"y_{name}"), pv.get(f"p_{name}")
         if y is None:
             continue
-        m = pv[f"m_{col}"] > 0 if f"m_{col}" in pv else slice(None)
-        thr[name] = (threshold_for_sensitivity(y[m].values, p[m].values, target)
-                     if metric == "sensitivity" else 0.5)
+        m = pv[f"m_{name}"] > 0 if f"m_{name}" in pv else slice(None)
+        thr[name] = operating_threshold(y[m].values, p[m].values, metric, target, margin)
     (out / "thresholds.json").write_text(json.dumps(thr, indent=2))
     rep = Path(cfg.report_dir)
-    write_report(evaluate(pv, pt, n_boot=a.n_boot, min_cell=cfg.min_cell_size), "10_test_metrics", rep)
+    write_report(evaluate(pv, pt, n_boot=a.n_boot, min_cell=cfg.min_cell_size, sensitivity_margin=margin),
+                 "10_test_metrics", rep)
     write_report(fairness_table(pv, pt, cfg.min_cell_size), "11_fairness", rep)
     write_report({"params_millions": round(n_params / 1e6, 2), "best_val_macro_auroc": best,
                   "epochs_run": len(history), "history": history}, "12_training_summary", rep)

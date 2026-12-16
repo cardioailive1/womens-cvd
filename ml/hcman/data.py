@@ -66,12 +66,16 @@ class StudyData:
 
     def _ehr(self, tokens, ids, train_ids, cfg):
         """Scores of the tabular EHR model: out-of-fold for training women, full-fit otherwise."""
-        feats = featurize(tokens, ids, cfg.lookback_days)
+        # an already-fitted EHR model keeps the window it was built with; a new one takes the config's
+        incl = (getattr(self.pre.ehr, "include_index_day", False) if self.pre.ehr is not None
+                else bool((cfg.ehr_model or {}).get("include_index_day", False)))
+        feats = featurize(tokens, ids, cfg.lookback_days, incl)
         tr = self.cohort.set_index("person_id").loc[list(train_ids)].reset_index()
         refit = self.pre.ehr is None
         if refit:
             self.pre.ehr = EHRModel(**{k: v for k, v in (cfg.ehr_model or {}).items() if k in
-                                       ("kind", "C", "min_count", "min_class", "n_folds", "xgb")},
+                                       ("kind", "C", "min_count", "min_class", "n_folds", "xgb",
+                                        "include_index_day")},
                                     seed=cfg.seed).fit_vocab(feats, tr.person_id)
         m = self.pre.ehr
         X_tr = m.matrix(feats, tr.person_id.tolist())

@@ -66,7 +66,7 @@ def test_ehr_model_learns_and_round_trips(kind):
     m2 = EHRModel.from_json(m.to_json())                      # what goes in the export bundle
     assert np.allclose(m2.scores(X_te), S, atol=1e-5)
     d = json.loads(m.to_json())
-    assert set(d) == {"kind", "features", "score_names", "min_count", "models"}   # numbers only, no rows
+    assert set(d) == {"kind", "features", "score_names", "min_count", "include_index_day", "models"}   # numbers only, no rows
 
 
 def test_rare_codes_are_not_features():
