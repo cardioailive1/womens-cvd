@@ -556,7 +556,11 @@ class LabelAudit:
         automatic labels, tier-2 workload and outcomes, and the spot-check agreement (estimated
         accuracy of tier-1-accepted labels) with its 95% Wilson interval. With automatic tier 1 on,
         the `auto` row's spot-check is what shows whether auto-accepted labels can be trusted.
-        Counts under `min_cell` are suppressed."""
+        Counts under `min_cell` are suppressed.
+
+        The last row, group `ALL (pooled)`, pools every spot-check across groups and routes. With
+        too few checks per group to test each one (see `spot_checks_needed`), the pooled row is
+        the pass / fail; per-group rows are then descriptive (decided 16 Dec 2026)."""
         f = self.final_labels()
         eff = self._t1_effective()
         t1 = pd.concat([g for g, _, _ in eff.values()] or [self._tier(1)], ignore_index=True)
@@ -592,6 +596,17 @@ class LabelAudit:
                 "target_reachable": len(spot) >= spot_checks_needed(spot_check_target),
                 "final": int(g.final_value.notna().sum()), "pending": int(g.final_value.isna().sum()),
             })
+        if rows:
+            k = sum(r["spot_checks_agree"] for r in rows); n = sum(r["spot_checks_done"] for r in rows)
+            lo, hi = wilson(k, n)
+            rows.append({"group": "ALL (pooled)", "tier1_by": "all", "items": sum(r["items"] for r in rows),
+                         "spot_checks_done": n, "spot_checks_agree": k,
+                         "spot_check_agreement": round(k / n, 3) if n else None,
+                         "spot_ci_low": lo, "spot_ci_high": hi,
+                         "spot_check_pass": (bool(lo >= spot_check_target) if n and not math.isnan(lo) else None),
+                         "spot_checks_needed": spot_checks_needed(spot_check_target),
+                         "target_reachable": n >= spot_checks_needed(spot_check_target),
+                         "final": sum(r["final"] for r in rows), "pending": sum(r["pending"] for r in rows)})
         out = pd.DataFrame(rows).astype(object)
         counts = [c for c in out.columns if c not in ("group", "tier1_by", "tier1_agreement", "spot_check_agreement",
                                                       "spot_ci_low", "spot_ci_high", "spot_check_pass",
