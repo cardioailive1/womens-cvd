@@ -197,7 +197,7 @@ def test_from_config(tmp_path):
         LabelAudit.from_config(items, AnnotationStore(tmp_path / "a.csv"), cfg)   # roles not filled yet
     cfg.audit.update(data_scientists=["ds_ana"], cardiologists=["dr_cole"], tier1_per_item=2)
     a = LabelAudit.from_config(items, AnnotationStore(tmp_path / "a.csv"), cfg)
-    assert a.tier1_per_item == 2 and a.spot_check_min == 20
+    assert a.tier1_per_item == 2 and a.spot_check_min == 22
 
 
 def test_automatic_audit_is_required(tmp_path):

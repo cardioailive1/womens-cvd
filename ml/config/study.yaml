@@ -186,8 +186,9 @@ audit:
   cardiologists: []                # TODO: the outside cardiologist(s) on Cardio AI's annotator seats
   tier1_per_item: 1                # data scientists per item (2 = double audit; their disagreements go to tier 2)
   spot_check_fraction: 0.10        # share of tier-1-accepted items re-labelled blind by the cardiologist
-  spot_check_min: 20               # at least this many spot-checks per audit
-  spot_check_target: 0.95          # pass when the spot-check agreement's 95% CI lower bound reaches this.
+  spot_check_min: 22               # at least this many spot-checks per audit (22: the fewest that can reach 0.85)
+  spot_check_target: 0.85          # pass when the spot-check agreement's 95% CI lower bound reaches this
+                                   #   (lowered from 0.95 by the study lead, 16 Dec 2026; report it with the CI).
                                    #   Reachable only with enough checks per group, even at 100% agreement:
                                    #   0.95 needs 73, 0.90 needs 35, 0.85 needs 22 (report 09d: spot_checks_needed)
   # Automatic audit (annotate.auto_audit): REQUIRED, right after automatic labelling and before the
