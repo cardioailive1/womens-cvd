@@ -107,7 +107,8 @@ class Predictor:
         postpartum = req.get("repro", {}).get("pregnancy_status") == "postpartum"
         return {
             "modelVersion": self.version,
-            "conditions": {c: float(p) for c, p in zip(self.contract["conditions"], cond[0])},
+            "conditions": {c: float(p) for c, p in zip(self.contract["conditions"], cond[0])
+                           if c not in self.contract.get("held_back_conditions", [])},
             "mace12m": float(mace[0]), "postpartumCvd": float(pp[0]) if postpartum else None,
             "riskTier": [float(x) for x in tier[0]], "atypicalPresentation": float(atyp[0]),
             "fmdScreeningTrigger": float(fmd[0]), "thresholds": self.thresholds,

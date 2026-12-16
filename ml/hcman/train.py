@@ -42,17 +42,19 @@ from .model import HCMAN, HCMANConfig
 log = logging.getLogger("hcman.train")
 
 
-def balanced_sampler(rows) -> WeightedRandomSampler:
+def balanced_sampler(rows, held_back=()) -> WeightedRandomSampler:
     """Up-weight women with rare conditions (inverse prevalence), the form's class-imbalance aim
-    without SMOTE (which cannot synthesize a matching ECG / echo / EHR history)."""
-    Y = rows[COND_Y].to_numpy()
+    without SMOTE (which cannot synthesize a matching ECG / echo / EHR history). Held-back
+    conditions do not drive the weights."""
+    Y = rows[[f"y_{c}" for c in CONDITION_ORDER if c not in held_back]].to_numpy()
     prev = Y.mean(0).clip(1e-3)
     w = 1.0 + (Y / prev).max(1) / (1 / prev).mean()
     return WeightedRandomSampler(torch.tensor(w, dtype=torch.double), len(w), replacement=True)
 
 
-def macro_auroc(df) -> float:
-    s = [roc_auc_score(df[f"y_{c}"], df[f"p_{c}"]) for c in CONDITION_ORDER if df[f"y_{c}"].nunique() == 2]
+def macro_auroc(df, held_back=()) -> float:
+    s = [roc_auc_score(df[f"y_{c}"], df[f"p_{c}"]) for c in CONDITION_ORDER
+         if c not in held_back and df[f"y_{c}"].nunique() == 2]
     return float(np.mean(s)) if s else float("nan")
 
 
@@ -112,12 +114,15 @@ def main(argv=None):
     log.info("HCMAN %s: %.1fM parameters", size, n_params / 1e6)
     log.info("EHR model: %s on %d diagnosis / drug-class features", data.pre.ehr.kind, len(data.pre.ehr.features))
 
+    held = tuple(cfg.held_back_conditions)
+    if held:
+        log.info("conditions held back from training and targets: %s", ", ".join(held))
     T = mc.echo_frames
     tr = data.split("train", echo_frames=T, load_imaging=not a.no_imaging)
     va = data.split("val", echo_frames=T, load_imaging=not a.no_imaging)
     te = data.split("test", echo_frames=T, load_imaging=not a.no_imaging)
     kw = dict(batch_size=a.batch_size, collate_fn=collate, num_workers=a.workers)
-    dl_tr = DataLoader(tr, sampler=balanced_sampler(tr.rows), drop_last=len(tr) > a.batch_size, **kw)
+    dl_tr = DataLoader(tr, sampler=balanced_sampler(tr.rows, held), drop_last=len(tr) > a.batch_size, **kw)
     dl_va, dl_te = DataLoader(va, **kw), DataLoader(te, **kw)
 
     opt = torch.optim.AdamW(model.param_groups())
@@ -127,7 +132,7 @@ def main(argv=None):
                                               0.5 * (1 + math.cos(math.pi * min(s / total_steps, 1.0))))
     use_amp = dev == "cuda"
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
-    w = LossWeights(site_adv=a.site_adv_weight, fair=a.fair_weight)
+    w = LossWeights(site_adv=a.site_adv_weight, fair=a.fair_weight, held_back=held)
     best, bad, step, history, start, stopped = -1.0, 0, 0, [], 0, False
     last = out / "last.pt"
     if a.resume and last.exists():
@@ -159,7 +164,7 @@ def main(argv=None):
                 opt.zero_grad(set_to_none=True)
             losses.append(parts)
         pv = predict(model, dl_va, dev, mc.condition_head)
-        score = macro_auroc(pv)
+        score = macro_auroc(pv, held)
         mean = {k: float(np.mean([l[k] for l in losses])) for k in losses[0]} if losses else {}
         history.append({"epoch": epoch, "val_macro_auroc": score, **mean})
         log.info("epoch %d  loss %.4f  val macro-AUROC %.4f", epoch, mean.get("total", float("nan")), score)
@@ -194,8 +199,15 @@ def main(argv=None):
         m = pv[f"m_{name}"] > 0 if f"m_{name}" in pv else slice(None)
         thr[name] = operating_threshold(y[m].values, p[m].values, metric, target, margin)
     (out / "thresholds.json").write_text(json.dumps(thr, indent=2))
+    (out / "held_back.json").write_text(json.dumps(list(held)))
     rep = Path(cfg.report_dir)
-    write_report(evaluate(pv, pt, n_boot=a.n_boot, min_cell=cfg.min_cell_size, sensitivity_margin=margin),
+    stratum = data.cohort.set_index("person_id").stratum
+    for df in (pv, pt):
+        df["stratum"] = df.person_id.map(stratum)
+    ev_cfg = cfg.evaluation or {}
+    write_report(evaluate(pv, pt, n_boot=a.n_boot, min_cell=cfg.min_cell_size, sensitivity_margin=margin,
+                          held_back=held, acute_strata=ev_cfg.get("acute_strata"),
+                          baseline_margin=float(ev_cfg.get("baseline_margin", 0.02))),
                  "10_test_metrics", rep)
     write_report(fairness_table(pv, pt, cfg.min_cell_size), "11_fairness", rep)
     write_report({"params_millions": round(n_params / 1e6, 2), "best_val_macro_auroc": best,

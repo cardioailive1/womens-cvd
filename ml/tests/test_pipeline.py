@@ -98,7 +98,8 @@ def test_cohort_is_women_one_row_each(study):
     assert not co.person_id.isin(men.person_id).any()
     assert co.person_id.is_unique
     assert set(co.stratum) == {"A_pregnant_high_risk", "B_postpartum", "C_scad_fmd",
-                               "D_postmeno_takotsubo_cmd", "E_pcos_endo_autoimmune", "F_prior_preeclampsia"}
+                               "D_postmeno_takotsubo_cmd", "E_pcos_endo_autoimmune", "F_prior_preeclampsia",
+                               "G_acute_comparator"}
 
 
 def test_congenital_exclusion_uses_full_history(study):

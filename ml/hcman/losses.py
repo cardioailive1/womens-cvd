@@ -40,6 +40,15 @@ class LossWeights:
     site_adv: float = 0.1          # lambda_site_adv
     fair: float = 0.3              # lambda_fair (form: 0.3)
     gamma: float = 2.0             # focal gamma (form: 2)
+    held_back: tuple = ()          # condition names trained without (model.held_back_conditions)
+
+
+def condition_keep(held_back) -> torch.Tensor:
+    """1 for conditions the model trains on, 0 for held-back ones, in CONDITION_ORDER."""
+    unknown = set(held_back) - set(CONDITION_ORDER)
+    if unknown:
+        raise ValueError(f"model.held_back_conditions: unknown {sorted(unknown)}")
+    return torch.tensor([0.0 if c in held_back else 1.0 for c in CONDITION_ORDER])
 
 
 def fnr_gap(prob, y, group):
@@ -57,10 +66,12 @@ def fnr_gap(prob, y, group):
 def hcman_loss(out, b, w: LossWeights, condition_head: str = "multilabel"):
     parts = {}
     yc = b["y_condition"]
+    keep = condition_keep(w.held_back).to(yc.device)
     if condition_head == "multilabel":
-        parts["condition"] = focal_bce(out["condition"], yc, w.gamma).mean()
-    else:  # softmax as in the form: only women with exactly one condition contribute
-        one = yc.sum(1) == 1
+        fl = focal_bce(out["condition"], yc, w.gamma)
+        parts["condition"] = (fl * keep).sum() / (keep.sum() * fl.shape[0]).clamp(min=1.0)
+    else:  # softmax as in the form: only women with exactly one (kept) condition contribute
+        one = (yc.sum(1) == 1) & ((yc * (1 - keep)).sum(1) == 0)
         lp = F.log_softmax(out["condition"], -1)
         ce = -(lp * yc).sum(1)
         pt = torch.exp(-ce)
