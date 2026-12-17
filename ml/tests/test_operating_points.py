@@ -35,7 +35,7 @@ def test_sensitivity_margin_and_accuracy_rule():
     sens = lambda t: ((p >= t) & (y == 1)).sum() / (y == 1).sum()
     assert safer <= plain and sens(safer) >= 0.94 - 1e-9 and sens(plain) >= 0.92 - 1e-9
     assert operating_threshold(y, p, "sensitivity", 0.99, 0.05) == operating_threshold(y, p, "sensitivity", 0.99, 0.0)
-    assert operating_threshold(y, p, "accuracy", 0.85) == 0.5
+    assert operating_threshold(y, p, "accuracy", 0.85) == youden_threshold(y, p)
 
 
 def test_ehr_window_leaves_out_the_index_day_by_default():
@@ -72,7 +72,19 @@ def test_evaluate_reports_operating_point_and_alias():
     r = out.set_index("task")
     assert r.loc["fmd_trigger", "alias_of"] == "SCAD" and pd.isna(r.loc["SCAD", "alias_of"])
     assert r.loc["mace", "operating_point"] == "Youden" and r.loc["SCAD", "operating_point"].startswith("sensitivity")
-    assert r.loc["postpartum", "operating_point"] == "0.5"
+    assert r.loc["postpartum", "operating_point"] == "Youden (balanced accuracy)"
     for c in ("CMD_INOCA", "FMD", "TAKOTSUBO"):
         if c in r.index:
             assert float(r.loc[c, "sensitivity"]) > 0                         # rare outcomes now flag someone
+
+
+def test_rare_outcome_with_accuracy_target_is_not_met_by_flagging_no_one():
+    """Postpartum CVD, 17 Dec run: accuracy 0.97 at 0.5 with sensitivity 0.0 read as 'met'."""
+    from hcman.evaluate import binary_metrics, target_value
+    y, p = _rare(prev=0.03)
+    flat = binary_metrics(y, p, 0.5)
+    assert flat["sensitivity"] == 0 and flat["accuracy"] > 0.95 and flat["balanced_accuracy"] == 0.5
+    assert target_value(flat, "accuracy") < 0.85                    # no longer counts as met
+    thr = operating_threshold(y, p, "accuracy", 0.85)
+    r = binary_metrics(y, p, thr)
+    assert r["sensitivity"] > 0.5 and target_value(r, "accuracy") == r["balanced_accuracy"]
