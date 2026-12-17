@@ -512,7 +512,17 @@ Goal: the full HCMAN, starting from the pre-trained encoders, trained on the coh
        --init-weights $WB/pretrain/encoders.pt --preprocessors $WB/pretrain/preprocessors.pkl \
        --no-imaging > $WB/run_ablation.log 2>&1 &
    ```
-2. **Full model** with all five streams:
+2. **ECG without echo** (while echo access is pending): ECG, EHR, reproductive and labs streams; echo is treated as missing for every woman, the same way the model handles a woman with no echo:
+
+   ```bash
+   nohup python -m hcman.train --config config/study.yaml --study-dir $WB/hcman_study \
+       --out $WB/run_ecg --report-dir $WB/reports_ecg --batch-size 8 --grad-accum 4 \
+       --init-weights $WB/pretrain/encoders.pt --preprocessors $WB/pretrain/preprocessors.pkl \
+       --no-echo > $WB/run_ecg.log 2>&1 &
+   ```
+
+   The log names the streams used and how many training women have an ECG; the run stops if none do. `12_training_summary.json` lists the streams in `modalities`. Compare its report 10 with the ablation's: ECG should add discrimination for SCAD, Takotsubo and PPCM. This run does not replace the full model once echo arrives.
+3. **Full model** with all five streams:
 
    ```bash
    nohup python -m hcman.train --config config/study.yaml --study-dir $WB/hcman_study \
@@ -522,7 +532,7 @@ Goal: the full HCMAN, starting from the pre-trained encoders, trained on the coh
    ```
 
    `--batch-size 8 --grad-accum 4` keeps the form's effective batch of 32 while fitting a 40 GB A100; on a larger GPU use `--batch-size 32 --grad-accum 1`. Add `--site-adv-weight 0` if gate 3 failed. Always pass both `--init-weights` and `--preprocessors` from the same pre-training run; the script refuses one without the other, because token ids must match.
-3. **Watch the log** (`tail -f $WB/run_full.log`). A checkpoint is saved after every epoch; if the GPU session ends, run the same command again with `--resume`. Each epoch prints training loss and validation macro-AUROC across the six conditions. Training stops after 15 epochs without improvement (max 100); the best epoch is saved as `hcman_best.pt`.
+4. **Watch the log** (`tail -f $WB/run_full.log`). A checkpoint is saved after every epoch; if the GPU session ends, run the same command again with `--resume`. Each epoch prints training loss and validation macro-AUROC across the six conditions. Training stops after 15 epochs without improvement (max 100); the best epoch is saved as `hcman_best.pt`.
 
 Settings come from the Model Details Form: AdamW at 1e-4 / 3e-4 / 5e-4 (encoders / fusion / heads), batch 32, 500-step warmup then cosine, FP16, gradient clipping 1.0. ECG and echo encoders stay frozen for the first 5 epochs (`model.freeze_imaging_backbones_epochs`).
 

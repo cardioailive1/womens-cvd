@@ -237,6 +237,23 @@ def test_train_export_serve(study, tmp_path):
     assert set(C.CONDITION_ORDER) <= set(metrics.task)
     summary = json.loads((tmp_path / "reports" / "12_training_summary.json").read_text())
     assert summary["epochs_run"] >= 1
+    assert summary["modalities"] == ["ehr", "labs", "repro", "ecg", "echo"]
+    # ECG without echo (echo access pending): ECG is loaded, echo is treated as missing
+    from hcman.data import Preprocessors, StudyData
+    sd = StudyData(study["tmp"] / "tables", StudyConfig.load(cfg_path), Preprocessors.load(run / "preprocessors.pkl"))
+    ds = sd.split("train", echo_frames=4, load_echo=False)
+    with_ecg = [i for i, pid in enumerate(ds.rows.person_id) if pid in sd.ecg]
+    assert with_ecg, "synthetic study should have ECGs"
+    it = ds[with_ecg[0]]
+    assert it["ecg_present"] and not it["echo_mask"].any() and it["echo"].shape[-1] == 1
+    train.main(["--config", str(cfg_path), "--study-dir", str(study["tmp"] / "tables"),
+                "--out", str(tmp_path / "run_ecg"), "--size", "small", "--epochs", "1", "--batch-size", "16",
+                "--warmup", "10", "--workers", "0", "--n-boot", "20",
+                "--report-dir", str(tmp_path / "reports_ecg"), "--no-echo",
+                "--init-weights", str(pre_dir / "encoders.pt"),
+                "--preprocessors", str(pre_dir / "preprocessors.pkl")])
+    s_ecg = json.loads((tmp_path / "reports_ecg" / "12_training_summary.json").read_text())
+    assert s_ecg["modalities"] == ["ehr", "labs", "repro", "ecg"]
 
     ck = torch.load(run / "hcman_best.pt", map_location="cpu")
     mc = HCMANConfig(**{k: tuple(v) if isinstance(v, list) else v for k, v in ck["model_config"].items()})
