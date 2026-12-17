@@ -80,13 +80,17 @@ def operating_threshold(y, p, metric, target, sensitivity_margin: float = 0.0):
     """The validation operating point for one task.
     - sensitivity target: aim `sensitivity_margin` above it on validation (capped at 0.99), so the
       target still holds on test despite sampling noise in a small validation set;
-    - accuracy target: 0.5 (accuracy is the metric, so the calibrated cut-off);
-    - AUROC target or no target: Youden's J."""
+    - accuracy target, AUROC target or no target: Youden's J. An accuracy target is judged as
+      balanced accuracy (the mean of sensitivity and specificity): at postpartum CVD's ~3%
+      prevalence, plain accuracy at 0.5 reached 97% by flagging no one (15 Dec / 17 Dec runs)."""
     if metric == "sensitivity" and target is not None:
         return threshold_for_sensitivity(y, p, min(target + sensitivity_margin, 0.99))
-    if metric == "accuracy":
-        return 0.5
     return youden_threshold(y, p)
+
+
+def target_value(r: dict, metric: str) -> float:
+    """The figure a target is checked against: balanced accuracy for an accuracy target."""
+    return r.get("balanced_accuracy" if metric == "accuracy" else metric, np.nan)
 
 
 def binary_metrics(y, p, thr) -> dict:
@@ -99,6 +103,7 @@ def binary_metrics(y, p, thr) -> dict:
             "auprc": average_precision_score(y, p) if two else np.nan,
             "sensitivity": tp / max(tp + fn, 1), "specificity": tn / max(tn + fp, 1),
             "ppv": tp / max(tp + fp, 1), "accuracy": (tp + tn) / max(len(y), 1),
+            "balanced_accuracy": (tp / max(tp + fn, 1) + tn / max(tn + fp, 1)) / 2,
             "brier": brier_score_loss(y, p) if len(y) else np.nan, "ece": ece(y, p) if len(y) else np.nan}
 
 
@@ -150,7 +155,7 @@ def evaluate(val: pd.DataFrame, test: pd.DataFrame, n_boot: int = 1000, seed: in
         y, p = yt[mt], pt[mt]
         r = {"task": name, "target_metric": metric, "target": target,
              "operating_point": ("sensitivity target + margin" if metric == "sensitivity" and target is not None
-                                 else "0.5" if metric == "accuracy" else "Youden"),
+                                 else "Youden (balanced accuracy)" if metric == "accuracy" else "Youden"),
              "alias_of": ALIASES.get(name), **binary_metrics(y, p, thr)}
         # bootstrap CI for AUROC and sensitivity
         aucs, sens = [], []
@@ -164,8 +169,8 @@ def evaluate(val: pd.DataFrame, test: pd.DataFrame, n_boot: int = 1000, seed: in
             r["sensitivity_ci"] = f"{np.percentile(sens, 2.5):.3f}-{np.percentile(sens, 97.5):.3f}"
         if name in held_back:
             r["held_back"] = True; r["target"] = None
-        elif target is not None and not np.isnan(r.get(metric, np.nan)):
-            r["meets_target"] = bool(r[metric] >= target)
+        elif target is not None and not np.isnan(target_value(r, metric)):
+            r["meets_target"] = bool(target_value(r, metric) >= target)
         if strata_ok:
             b = baseline_auroc(gv_all[mv], yv[mv], gt_all[mt], y)
             r["auroc_presentation_baseline"] = b
