@@ -99,8 +99,12 @@ class StudyData:
 
 class HCMANDataset(Dataset):
     def __init__(self, data: StudyData, rows: pd.DataFrame, echo_frames: int = 8,
-                 load_imaging: bool = True):
-        self.d, self.rows, self.T, self.load_imaging = data, rows, echo_frames, load_imaging
+                 load_imaging: bool = True, load_echo: bool | None = None):
+        """load_imaging=False skips ECG and echo (EHR-only ablation). load_echo=False keeps ECG
+        but skips echo, for training before echo access is granted; echo then counts as missing."""
+        self.d, self.rows, self.T = data, rows, echo_frames
+        self.load_ecg = load_imaging
+        self.load_echo = load_imaging if load_echo is None else (load_imaging and load_echo)
 
     def __len__(self) -> int:
         return len(self.rows)
@@ -111,7 +115,7 @@ class HCMANDataset(Dataset):
         item = {"person_id": int(pid)}
         ecg = np.zeros((12, N_SAMPLES), np.float32); has_ecg = False
         src = self.d.cfg.ecg_source
-        if self.load_imaging and pid in self.d.ecg:
+        if self.load_ecg and pid in self.d.ecg:
             try:
                 ecg, has_ecg = load_ecg(self.d.ecg[pid], src.kind), True
             except Exception:
@@ -119,9 +123,9 @@ class HCMANDataset(Dataset):
         item["ecg"], item["ecg_present"] = ecg, has_ecg
 
         V, T = len(ECHO_VIEWS), self.T
-        echo = np.zeros((V * T, 3, 224, 224), np.float32) if self.load_imaging else np.zeros((V * T, 3, 1, 1), np.float32)
+        echo = np.zeros((V * T, 3, 224, 224), np.float32) if self.load_echo else np.zeros((V * T, 3, 1, 1), np.float32)
         fmask = np.zeros(V * T, bool)
-        if self.load_imaging and pid in self.d.echo:
+        if self.load_echo and pid in self.d.echo:
             for _, rec in self.d.echo[pid].iterrows():
                 v = ECHO_VIEWS.index(rec.view) if rec.get("view") in ECHO_VIEWS else None
                 if v is None:

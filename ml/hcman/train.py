@@ -70,6 +70,8 @@ def main(argv=None):
                          "form's effective batch of 32 on a 40 GB A100")
     ap.add_argument("--warmup", type=int, default=500); ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--no-imaging", action="store_true", help="skip ECG/echo loading (EHR-only ablation)")
+    ap.add_argument("--no-echo", action="store_true",
+                    help="use ECG but skip echo (before echo access is granted); echo is treated as missing")
     ap.add_argument("--n-boot", type=int, default=1000)
     ap.add_argument("--resume", action="store_true",
                     help="continue an interrupted run in the same --out folder from its last finished epoch")
@@ -118,9 +120,16 @@ def main(argv=None):
     if held:
         log.info("conditions held back from training and targets: %s", ", ".join(held))
     T = mc.echo_frames
-    tr = data.split("train", echo_frames=T, load_imaging=not a.no_imaging)
-    va = data.split("val", echo_frames=T, load_imaging=not a.no_imaging)
-    te = data.split("test", echo_frames=T, load_imaging=not a.no_imaging)
+    modalities = ["ehr", "labs", "repro"] + ([] if a.no_imaging else ["ecg"]) + \
+        ([] if a.no_imaging or a.no_echo else ["echo"])
+    log.info("streams used: %s", ", ".join(modalities))
+    io = dict(echo_frames=T, load_imaging=not a.no_imaging, load_echo=not a.no_echo)
+    tr, va, te = (data.split(n, **io) for n in ("train", "val", "test"))
+    if "ecg" in modalities:
+        n_ecg = int(tr.rows.person_id.isin(data.ecg.keys()).sum())
+        log.info("training women with an ECG: %d of %d", n_ecg, len(tr))
+        if n_ecg == 0:
+            raise SystemExit("ECG requested but no training woman has an ECG record; check ecg_records.pkl")
     kw = dict(batch_size=a.batch_size, collate_fn=collate, num_workers=a.workers)
     dl_tr = DataLoader(tr, sampler=balanced_sampler(tr.rows, held), drop_last=len(tr) > a.batch_size, **kw)
     dl_va, dl_te = DataLoader(va, **kw), DataLoader(te, **kw)
@@ -211,7 +220,7 @@ def main(argv=None):
                  "10_test_metrics", rep)
     write_report(fairness_table(pv, pt, cfg.min_cell_size), "11_fairness", rep)
     write_report({"params_millions": round(n_params / 1e6, 2), "best_val_macro_auroc": best,
-                  "epochs_run": len(history), "history": history}, "12_training_summary", rep)
+                  "epochs_run": len(history), "modalities": modalities, "history": history}, "12_training_summary", rep)
     (out / "model_config.json").write_text(json.dumps(asdict(mc), indent=2))
     return best
 
