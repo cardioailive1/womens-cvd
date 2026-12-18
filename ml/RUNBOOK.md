@@ -563,6 +563,15 @@ Goal: a written accept / reject decision based on the test reports, made once. T
 
 **Read `11_fairness.csv`.** PPCM false-negative rate and MACE AUROC for Black and non-Black women. A gap of more than 5 percentage points in PPCM FNR, or 0.05 in MACE AUROC (proposed limits; agree them before the run), is a reject reason or a reason to raise the fairness weight (`--fair-weight`, default 0.3) and rerun from Step 6.
 
+**Status report.** To share where things stand, build one HTML page from the runs' report folders (aggregate only), with a short Markdown narrative in `docs/`:
+
+```bash
+python -m hcman.status_report --run "No ECG=$WB/reports_ablation_v3" --run "With ECG=$WB/reports_ecg" \
+    --notes docs/status_2026-12-18.md --out "$WB/status_report_2026-12-18.html"
+```
+
+Open it in JupyterLab's file browser and print to PDF from the browser if a PDF is needed; export it through the usual MCP egress review.
+
 **Compare with the ablation** (`reports_ablation/10_test_metrics.csv`). Imaging should add discrimination for SCAD, PPCM and Takotsubo; if it does not, check report 05 coverage before trusting the full model.
 
 **Decision:**
