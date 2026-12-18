@@ -243,21 +243,56 @@ def tier_metrics(test: pd.DataFrame, n_boot: int = 1000, seed: int = 0) -> dict 
     return r
 
 
-def fairness_table(val: pd.DataFrame, test: pd.DataFrame, min_cell: int = 11) -> pd.DataFrame:
-    """PPCM FNR and MACE AUROC by Black vs non-Black women — the form's equity constraint."""
+def fairness_table(val: pd.DataFrame, test: pd.DataFrame, min_cell: int = 11, n_boot: int = 1000,
+                   seed: int = 0) -> pd.DataFrame:
+    """PPCM FNR and MACE AUROC by Black vs non-Black women — the form's equity constraint.
+
+    MACE AUROC gets a bootstrap 95% CI per group, and a last row gives the gap (non-Black minus
+    Black) with its CI, resampling women within each group, so a gap can be told from noise."""
     thr = threshold_for_sensitivity(val.y_PPCM.values, val.p_PPCM.values, TARGETS["PPCM"][1])
-    rows = []
+    rng = np.random.default_rng(seed)
+    rows, boots = [], {}
     for g, name in ((1, "Black"), (0, "non-Black"), (-1, "race unknown")):
         d = test[test.fair_group == g]
         pos = d[d.y_PPCM > 0.5]
         fnr = float((pos.p_PPCM < thr).mean()) if len(pos) else np.nan
         dm = d[d.m_mace > 0]
-        auc = roc_auc_score(dm.y_mace, dm.p_mace) if dm.y_mace.nunique() == 2 else np.nan
-        rows.append({"group": name, "n": len(d), "ppcm_pos": len(pos), "ppcm_fnr": fnr, "mace_auroc": auc})
+        y, p = dm.y_mace.to_numpy(), dm.p_mace.to_numpy()
+        auc, lo, hi, bs = np.nan, np.nan, np.nan, []
+        if len(np.unique(y)) == 2:
+            auc = roc_auc_score(y, p)
+            for _ in range(n_boot):
+                i = rng.integers(0, len(y), len(y))
+                if len(np.unique(y[i])) == 2:
+                    bs.append(roc_auc_score(y[i], p[i]))
+                else:
+                    bs.append(np.nan)
+            bs = np.array(bs)
+            if np.isfinite(bs).any():
+                lo, hi = np.nanpercentile(bs, [2.5, 97.5])
+        boots[name] = np.asarray(bs, float)
+        rows.append({"group": name, "n": len(d), "mace_pos": int(y.sum()), "ppcm_pos": len(pos), "ppcm_fnr": fnr,
+                     "mace_auroc": auc, "mace_auroc_lo": lo, "mace_auroc_hi": hi})
     out = pd.DataFrame(rows).astype(object)
+    a, b = boots.get("non-Black", np.array([])), boots.get("Black", np.array([]))
+    small = {r.group for r in out.itertuples() if r.n < min_cell or r.mace_pos < min_cell}
+    gap = {"group": "gap (non-Black minus Black)", "n": "", "mace_pos": "", "ppcm_pos": "", "ppcm_fnr": "",
+           "mace_auroc": np.nan, "mace_auroc_lo": np.nan, "mace_auroc_hi": np.nan}
+    if len(a) and len(b) and not small & {"Black", "non-Black"}:
+        r = out.set_index("group")
+        gap["mace_auroc"] = float(r.at["non-Black", "mace_auroc"]) - float(r.at["Black", "mace_auroc"])
+        d = a[:min(len(a), len(b))] - b[:min(len(a), len(b))]
+        if np.isfinite(d).any():
+            gap["mace_auroc_lo"], gap["mace_auroc_hi"] = np.nanpercentile(d, [2.5, 97.5])
     for i, r in out.iterrows():
         if r.ppcm_pos < min_cell:
             out.at[i, "ppcm_fnr"] = "suppressed"; out.at[i, "ppcm_pos"] = f"<{min_cell}"
+        if r.mace_pos < min_cell:
+            out.at[i, "mace_pos"] = f"<{min_cell}"
+            for c in ("mace_auroc", "mace_auroc_lo", "mace_auroc_hi"):
+                out.at[i, c] = "suppressed"
         if r.n < min_cell:
-            out.at[i, "n"] = f"<{min_cell}"; out.at[i, "mace_auroc"] = "suppressed"
-    return out
+            out.at[i, "n"] = f"<{min_cell}"
+            for c in ("mace_auroc", "mace_auroc_lo", "mace_auroc_hi"):
+                out.at[i, c] = "suppressed"
+    return pd.concat([out, pd.DataFrame([gap]).astype(object)], ignore_index=True)

@@ -80,6 +80,8 @@ def main(argv=None):
     ap.add_argument("--site-adv-weight", type=float, default=0.1,
                     help="lambda_site_adv; 0 turns the site adversary off (fewer than 2 usable sites)")
     ap.add_argument("--fair-weight", type=float, default=0.3, help="lambda_fair (form: 0.3)")
+    ap.add_argument("--fair-mace-weight", type=float, default=1.0,
+                    help="weight on Black women's MACE loss; e.g. 3 to target the MACE AUROC gap (1 = off)")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     cfg = StudyConfig.load(a.config)
@@ -141,7 +143,7 @@ def main(argv=None):
                                               0.5 * (1 + math.cos(math.pi * min(s / total_steps, 1.0))))
     use_amp = dev == "cuda"
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
-    w = LossWeights(site_adv=a.site_adv_weight, fair=a.fair_weight, held_back=held)
+    w = LossWeights(site_adv=a.site_adv_weight, fair=a.fair_weight, fair_mace=a.fair_mace_weight, held_back=held)
     best, bad, step, history, start, stopped = -1.0, 0, 0, [], 0, False
     last = out / "last.pt"
     if a.resume and last.exists():
@@ -218,9 +220,11 @@ def main(argv=None):
                           held_back=held, acute_strata=ev_cfg.get("acute_strata"),
                           baseline_margin=float(ev_cfg.get("baseline_margin", 0.02))),
                  "10_test_metrics", rep)
-    write_report(fairness_table(pv, pt, cfg.min_cell_size), "11_fairness", rep)
+    write_report(fairness_table(pv, pt, cfg.min_cell_size, n_boot=a.n_boot, seed=cfg.seed), "11_fairness", rep)
     write_report({"params_millions": round(n_params / 1e6, 2), "best_val_macro_auroc": best,
-                  "epochs_run": len(history), "modalities": modalities, "history": history}, "12_training_summary", rep)
+                  "epochs_run": len(history), "modalities": modalities,
+                  "loss_weights": {"fair": a.fair_weight, "fair_mace": a.fair_mace_weight,
+                                   "site_adv": a.site_adv_weight}, "history": history}, "12_training_summary", rep)
     (out / "model_config.json").write_text(json.dumps(asdict(mc), indent=2))
     return best
 
