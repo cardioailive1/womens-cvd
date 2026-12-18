@@ -46,3 +46,15 @@ def test_report_compares_runs_and_flags(tmp_path):
     assert "0.080" in page                                         # fairness gap 0.88 - 0.80
     assert ">nan<" not in page
     assert "ehr, labs, repro, ecg" in page
+
+
+def test_fairness_rows_show_ci_and_gap(tmp_path):
+    f = pd.DataFrame([{"group": "Black", "n": 467, "ppcm_pos": "<11", "ppcm_fnr": "suppressed",
+                       "mace_auroc": 0.80, "mace_auroc_lo": 0.74, "mace_auroc_hi": 0.86},
+                      {"group": "non-Black", "n": 8671, "ppcm_pos": "<11", "ppcm_fnr": "suppressed",
+                       "mace_auroc": 0.88, "mace_auroc_lo": 0.87, "mace_auroc_hi": 0.89},
+                      {"group": "gap (non-Black minus Black)", "n": "", "ppcm_pos": "", "ppcm_fnr": "",
+                       "mace_auroc": 0.08, "mace_auroc_lo": 0.02, "mace_auroc_hi": 0.14}])
+    page = status_report.fairness_table({"Fair run": f})
+    assert "0.800 (0.740–0.860)" in page and "Fair run: 0.080 (0.020–0.140)" in page
+    assert page.count("<tr>") == 3      # header + 2 groups; the gap goes in the note, not the table

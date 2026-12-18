@@ -39,6 +39,7 @@ class LossWeights:
     fmd_trigger: float = 0.5
     site_adv: float = 0.1          # lambda_site_adv
     fair: float = 0.3              # lambda_fair (form: 0.3)
+    fair_mace: float = 1.0         # weight on Black women's MACE loss (1 = same as everyone else)
     gamma: float = 2.0             # focal gamma (form: 2)
     held_back: tuple = ()          # condition names trained without (model.held_back_conditions)
 
@@ -79,7 +80,12 @@ def hcman_loss(out, b, w: LossWeights, condition_head: str = "multilabel"):
 
     for key, head in (("mace", "mace"), ("postpartum_cvd", "postpartum"),
                       ("atypical", "atypical"), ("fmd_trigger", "fmd_trigger")):
-        parts[head] = masked_mean(focal_bce(out[head], b[f"y_{key}"], w.gamma), b[f"m_{key}"])
+        m = b[f"m_{key}"]
+        if key == "mace" and w.fair_mace != 1.0:
+            # MACE fairness: Black women's MACE loss counts fair_mace times, so the head is not fitted
+            # mainly to the majority group (MACE AUROC gap, 18 Dec 2026)
+            m = m * torch.where(b["fair_group"] == 1, w.fair_mace, 1.0).to(m.dtype)
+        parts[head] = masked_mean(focal_bce(out[head], b[f"y_{key}"], w.gamma), m)
     tier_ce = F.cross_entropy(out["risk_tier"], b["y_risk_tier"].long(), reduction="none")
     parts["risk_tier"] = masked_mean(tier_ce, b["m_risk_tier"])
 

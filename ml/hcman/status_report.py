@@ -155,21 +155,30 @@ def leakage_table(cur: pd.DataFrame) -> str:
 
 
 def fairness_table(runs: dict[str, pd.DataFrame]) -> str:
-    rows = []
+    def auc(r):
+        v = _num(r.get("mace_auroc"))
+        lo, hi = r.get("mace_auroc_lo"), r.get("mace_auroc_hi")
+        if v != "—" and pd.notna(lo) and pd.notna(hi) and _num(lo) != "—" and "suppressed" not in str(lo):
+            v += f" ({_num(lo)}–{_num(hi)})"
+        return v
+    rows, gaps = [], []
     for n, f in runs.items():
         for _, r in f.iterrows():
+            if str(r["group"]).startswith("gap"):
+                gaps.append(f"{n}: {auc(r)}")
+                continue
             rows.append({"Run": n, "Group": r["group"], "Women (test)": str(r["n"]),
-                         "MACE AUROC": _num(r["mace_auroc"]), "PPCM miss rate": _num(r["ppcm_fnr"])})
+                         "MACE AUROC (95% CI)": auc(r), "PPCM miss rate": _num(r["ppcm_fnr"])})
+        if not any(str(g).startswith("gap") for g in f["group"]):
+            g = f.set_index("group")["mace_auroc"]
+            try:
+                gaps.append(f"{n}: {float(g['non-Black']) - float(g['Black']):.3f}")
+            except (KeyError, ValueError):
+                pass
     out = _table(pd.DataFrame(rows))
-    gaps = []
-    for n, f in runs.items():
-        g = f.set_index("group")["mace_auroc"]
-        try:
-            gaps.append(f"{n}: {float(g['non-Black']) - float(g['Black']):.3f}")
-        except (KeyError, ValueError):
-            pass
     if gaps:
-        out += f'<p class="note">MACE AUROC gap, non-Black minus Black women (proposed limit 0.05): {"; ".join(gaps)}.</p>'
+        out += ('<p class="note">MACE AUROC gap, non-Black minus Black women (proposed limit 0.05; a CI that '
+                f'includes 0 means the gap is not distinguishable from noise): {"; ".join(gaps)}.</p>')
     return out
 
 
