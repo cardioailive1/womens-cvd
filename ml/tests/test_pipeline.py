@@ -254,6 +254,16 @@ def test_train_export_serve(study, tmp_path):
                 "--preprocessors", str(pre_dir / "preprocessors.pkl")])
     s_ecg = json.loads((tmp_path / "reports_ecg" / "12_training_summary.json").read_text())
     assert s_ecg["modalities"] == ["ehr", "labs", "repro", "ecg"]
+    # score only: no training, the saved best model is re-scored and the slice report written
+    train.main(["--config", str(cfg_path), "--study-dir", str(study["tmp"] / "tables"),
+                "--out", str(tmp_path / "run_ecg"), "--size", "small", "--epochs", "1", "--batch-size", "16",
+                "--workers", "0", "--n-boot", "20", "--report-dir", str(tmp_path / "reports_rescore"),
+                "--no-echo", "--score-only",
+                "--init-weights", str(pre_dir / "encoders.pt"),
+                "--preprocessors", str(pre_dir / "preprocessors.pkl")])
+    r = tmp_path / "reports_rescore"
+    assert json.loads((r / "12_training_summary.json").read_text())["history"]      # kept from the run
+    assert (r / "11b_fairness_by_slice.csv").exists() and (tmp_path / "run_ecg" / "test_predictions.pkl").exists()
 
     ck = torch.load(run / "hcman_best.pt", map_location="cpu")
     mc = HCMANConfig(**{k: tuple(v) if isinstance(v, list) else v for k, v in ck["model_config"].items()})

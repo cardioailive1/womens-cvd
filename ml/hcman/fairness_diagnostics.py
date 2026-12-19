@@ -110,3 +110,57 @@ def group_profile(study_dir: str | Path, cfg) -> pd.DataFrame:
         if name.endswith(": %") or "median" in name:
             out.loc[name] = [round(v, 1) if isinstance(v, float) and v == v else v for v in out.loc[name]]
     return out
+
+
+STRATUM_FAMILY = {"A": "pregnancy-related (A, B, F)", "B": "pregnancy-related (A, B, F)",
+                  "F": "pregnancy-related (A, B, F)", "C": "acute (C, D, G)", "D": "acute (C, D, G)",
+                  "G": "acute (C, D, G)", "E": "other (E)"}
+
+
+def _auc(y, p):
+    from sklearn.metrics import roc_auc_score
+    return roc_auc_score(y, p) if len(np.unique(y)) == 2 else np.nan
+
+
+def stratified_mace_fairness(pred: pd.DataFrame, cohort: pd.DataFrame, min_cell: int = 11, n_boot: int = 500,
+                             seed: int = 0) -> pd.DataFrame:
+    """MACE AUROC for Black vs non-Black women inside slices of age band, site and stratum family.
+
+    If the gap shrinks inside the slices, it comes from case mix (who the Black women in the cohort
+    are), not from the model treating similar women differently. pred: one row per woman with
+    person_id, fair_group, y_mace, p_mace, m_mace (test predictions). A slice is reported only when
+    both groups have at least min_cell MACE cases and min_cell non-cases."""
+    co = cohort.set_index("person_id")
+    d = pred[pred.m_mace > 0].copy()
+    d["age_band"] = pd.cut(d.person_id.map(co.age), [0, 44, 64, 200], labels=["<45", "45-64", "65+"]).astype(str)
+    d["site"] = d.person_id.map(co.site).astype(str)
+    d["stratum_family"] = d.person_id.map(co.stratum).astype(str).str[0].map(STRATUM_FAMILY).fillna("other")
+    rng = np.random.default_rng(seed)
+    rows = [{"slice": "all", "value": "all", **_gap(d, min_cell, n_boot, rng)}]
+    for dim in ("age_band", "site", "stratum_family"):
+        for v, sub in d.groupby(dim):
+            rows.append({"slice": dim, "value": v, **_gap(sub, min_cell, n_boot, rng)})
+    return pd.DataFrame(rows)
+
+
+def _gap(d, k, n_boot, rng):
+    b, o = d[d.fair_group == 1], d[d.fair_group == 0]
+    out = {"black_women": len(b), "black_mace": int(b.y_mace.sum()), "nonblack_women": len(o),
+           "nonblack_mace": int(o.y_mace.sum())}
+    ok = all(x >= k for x in (out["black_mace"], len(b) - out["black_mace"],
+                              out["nonblack_mace"], len(o) - out["nonblack_mace"]))
+    if not ok:
+        for c in ("black_women", "black_mace", "nonblack_women", "nonblack_mace"):
+            if 0 < out[c] < k:
+                out[c] = f"<{k}"
+        return out | {"auroc_black": "suppressed", "auroc_nonblack": "suppressed", "gap": "suppressed",
+                      "gap_lo": "", "gap_hi": ""}
+    yb, pb, yo, po = b.y_mace.values, b.p_mace.values, o.y_mace.values, o.p_mace.values
+    ab, ao = _auc(yb, pb), _auc(yo, po)
+    gaps = []
+    for _ in range(n_boot):
+        i, j = rng.integers(0, len(yb), len(yb)), rng.integers(0, len(yo), len(yo))
+        gaps.append(_auc(yo[j], po[j]) - _auc(yb[i], pb[i]))
+    lo, hi = np.nanpercentile(gaps, [2.5, 97.5])
+    return out | {"auroc_black": round(ab, 3), "auroc_nonblack": round(ao, 3), "gap": round(ao - ab, 3),
+                  "gap_lo": round(lo, 3), "gap_hi": round(hi, 3)}
