@@ -38,3 +38,26 @@ def test_group_profile(tmp_path):
     # race unknown has 4 MACE cases: count suppressed, its percentage blanked
     assert out.at["MACE event (eligible women): n", "race unknown"] == "<11"
     assert out.at["MACE event (eligible women): %", "race unknown"] == "suppressed"
+
+
+def test_stratified_gap_disappears_when_it_is_case_mix():
+    """Same model quality inside each age band; Black women younger, and young women harder:
+    the overall gap is large, the within-band gaps are near zero."""
+    from hcman.fairness_diagnostics import stratified_mace_fairness
+    rng = np.random.default_rng(1)
+    rows, co = [], []
+    pid = 0
+    for grp, young_share in ((1, 0.8), (0, 0.2)):
+        for _ in range(8000 if grp == 0 else 4000):
+            young = rng.random() < young_share
+            y = rng.random() < 0.15
+            sep = 0.6 if young else 2.0                      # young women's MACE is harder to predict
+            p = 1 / (1 + np.exp(-(rng.normal() + sep * y - 2)))
+            rows.append({"person_id": pid, "fair_group": grp, "y_mace": float(y), "p_mace": p, "m_mace": 1.0})
+            co.append({"person_id": pid, "age": 35 if young else 70, "site": "Rochester", "stratum": "E_x"})
+            pid += 1
+    out = stratified_mace_fairness(pd.DataFrame(rows), pd.DataFrame(co), n_boot=50).set_index(["slice", "value"])
+    assert out.loc[("all", "all"), "gap"] > 0.05
+    overall = out.loc[("all", "all"), "gap"]
+    for band in ("<45", "65+"):                                   # within a band the gap mostly goes away
+        assert abs(out.loc[("age_band", band), "gap"]) < overall / 3

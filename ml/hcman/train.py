@@ -82,6 +82,8 @@ def main(argv=None):
     ap.add_argument("--fair-weight", type=float, default=0.3, help="lambda_fair (form: 0.3)")
     ap.add_argument("--fair-mace-weight", type=float, default=1.0,
                     help="weight on Black women's MACE loss; e.g. 3 to target the MACE AUROC gap (1 = off)")
+    ap.add_argument("--score-only", action="store_true",
+                    help="no training: load hcman_best.pt from --out, score val and test, write the reports")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     cfg = StudyConfig.load(a.config)
@@ -154,6 +156,15 @@ def main(argv=None):
         start = ck["epoch"] + 1
         log.info("resuming after epoch %d (best val macro-AUROC %.4f)", ck["epoch"], best)
 
+    if a.score_only:
+        if not (out / "hcman_best.pt").exists():
+            raise SystemExit(f"--score-only needs {out / 'hcman_best.pt'} from a finished run")
+        if last.exists():
+            ck = torch.load(last, map_location=dev, weights_only=False)
+            best, history = ck["best"], ck["history"]
+        start = a.epochs
+        log.info("score only: no training; scoring the saved best model")
+
     for epoch in range(start, a.epochs):
         if stopped:
             break
@@ -221,6 +232,12 @@ def main(argv=None):
                           baseline_margin=float(ev_cfg.get("baseline_margin", 0.02))),
                  "10_test_metrics", rep)
     write_report(fairness_table(pv, pt, cfg.min_cell_size, n_boot=a.n_boot, seed=cfg.seed), "11_fairness", rep)
+    from .fairness_diagnostics import stratified_mace_fairness
+    if "fair_group" in pt and "p_mace" in pt:
+        write_report(stratified_mace_fairness(pt, data.cohort, cfg.min_cell_size, n_boot=min(a.n_boot, 500),
+                                              seed=cfg.seed), "11b_fairness_by_slice", rep)
+    # row-level predictions stay in the workspace run folder, never in the reports
+    pv.to_pickle(out / "val_predictions.pkl"); pt.to_pickle(out / "test_predictions.pkl")
     write_report({"params_millions": round(n_params / 1e6, 2), "best_val_macro_auroc": best,
                   "epochs_run": len(history), "modalities": modalities,
                   "loss_weights": {"fair": a.fair_weight, "fair_mace": a.fair_mace_weight,
