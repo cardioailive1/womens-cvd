@@ -489,7 +489,7 @@ before = pd.read_pickle(f"{WB}/hcman_study/labels_before_relabel.pkl")
 s1 = new_positive_sample(before, new, "PPCM", n=22)
 ```
 
-`s1` has the format of `sample_for_review`, so it goes through Step 4b as before (context, automatic audit, then the cardiologist), in its own audit file, for example `{WB}/annot/ppcm_s1_audit.csv`. The CMD/INOCA spot-check waits until CMD/INOCA is trained: the strict label leaves fewer than 11 test cases, so under decision C2 it stays in `held_back_conditions`. No retraining happens until echo is in (study lead, 19 Dec 2026); the first echo run trains with both definitions and `--fair-mace-weight 1`.
+`s1` has the format of `sample_for_review`, so it goes through Step 4b as before (context, automatic audit, then the cardiologist), in its own audit file, for example `{WB}/annot/ppcm_s1_audit.csv`. After the rebuild with the adjudicated labels re-applied (20 Dec 2026), CMD/INOCA has 13 test cases, so under decision C2 it is released from `held_back_conditions` (study lead, 20 Dec) and trains in the echo run; it is reported only if report 10 does not flag it against its group-alone baseline. PPCM stays below 11 test cases. No retraining happens until echo is in (study lead, 19 Dec 2026); the first echo run trains with both definitions and `--fair-mace-weight 1`.
 
 ## Step 5 — Build the pre-training pool and pre-train from scratch
 
