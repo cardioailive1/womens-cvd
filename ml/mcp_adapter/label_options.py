@@ -130,3 +130,96 @@ def compare_label_options(study_dir: str | Path, cfg: StudyConfig, procs: pd.Dat
     hidden = out[["train", "val", "test"]].apply(lambda r: r.astype(str).str.startswith("<").any(), axis=1)
     out.loc[hidden, "total"] = "suppressed"
     return out
+
+
+# ---- approved definitions (labels: in study.yaml, decided 20 Dec 2026) --------------------------
+
+def needs_procedures(cfg: StudyConfig) -> bool:
+    return (cfg.label_definitions or {}).get("cmd_inoca_definition", "code") == "strict"
+
+
+def apply_label_definitions(ev: pd.DataFrame, cfg: StudyConfig, procs: pd.DataFrame | None) -> pd.DataFrame:
+    """The events the condition labels are built from, under the configured definitions.
+    Only the label input changes: code_events.pkl and the reproductive features keep the raw events."""
+    d = cfg.label_definitions or {}
+    ppcm, cmd = d.get("ppcm_definition", "o90_3"), d.get("cmd_inoca_definition", "code")
+    if ppcm not in ("o90_3", "wide") or cmd not in ("code", "strict"):
+        raise ValueError(f"labels: ppcm_definition must be o90_3 or wide, cmd_inoca_definition code or "
+                         f"strict (got {ppcm!r}, {cmd!r})")
+    if ppcm == "wide":
+        ev = ppcm_wide_events(ev)
+    if cmd == "strict":
+        if procs is None:
+            raise ValueError("cmd_inoca_definition: strict needs the coronary procedures (cohort_procedures)")
+        ev = cmd_strict_events(ev, procs)
+    return ev
+
+
+AFFECTED = {"ppcm_definition": "y_PPCM", "cmd_inoca_definition": "y_CMD_INOCA"}
+
+
+def relabel_study(study_dir: str | Path, cfg: StudyConfig, be: Backend | None = None, audit=None,
+                  allow_without_audit: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Rebuild y_PPCM and y_CMD_INOCA in an existing study under the configured definitions,
+    without rebuilding the cohort. Every other label column, the splits and the cohort stay as
+    they are. The adjudicated labels are re-applied from `audit` (a signed-off LabelAudit), so a
+    cardiologist's answer still wins over the new rule. The previous labels are kept as
+    labels_before_relabel.pkl (written once, never overwritten).
+    -> (new labels, before/after positives per split, suppressed: report 04c)."""
+    d = Path(study_dir)
+    if audit is None and not allow_without_audit:
+        raise ValueError("pass the signed-off LabelAudit as audit= so adjudicated labels are re-applied "
+                         "(or allow_without_audit=True if no condition was adjudicated)")
+    cohort = pd.read_pickle(d / "cohort.pkl")
+    ev = pd.read_pickle(d / "code_events.pkl")
+    old = pd.read_pickle(d / "labels.pkl")
+    procs = None
+    if needs_procedures(cfg):
+        pp = d / "procedures.pkl"
+        if pp.exists():
+            procs = pd.read_pickle(pp)
+        else:
+            if be is None:
+                raise ValueError("cmd_inoca_definition: strict needs be= once, to query the procedures")
+            from .queries import register_cohort
+            register_cohort(be, cohort)
+            procs = cohort_procedures(be, cfg)
+            procs.to_pickle(pp)
+    fresh = condition_labels(apply_label_definitions(ev, cfg, procs), cohort, cfg)
+    new = old.copy()
+    cols = [AFFECTED[k] for k in AFFECTED if k in (cfg.label_definitions or {})]
+    idx = new.person_id
+    for c in cols:
+        new[c] = fresh[c].reindex(idx).fillna(0).astype(np.float32).values
+    if audit is not None:
+        from annotate.audit import apply_to_labels
+        new, _ = apply_to_labels(audit, new)
+    backup = d / "labels_before_relabel.pkl"
+    if not backup.exists():
+        old.to_pickle(backup)
+    new.to_pickle(d / "labels.pkl")
+
+    split = cohort.set_index("person_id").split.reindex(idx).values
+    rows = []
+    for c in cols:
+        for name, lab in (("before", old), ("after", new)):
+            y = lab[c].values > 0.5
+            rows.append({"label": c, "labels": name,
+                         **{k: int(y[split == k].sum()) for k in ("train", "val", "test")}, "total": int(y.sum())})
+    rep = suppress(pd.DataFrame(rows), ["train", "val", "test", "total"], cfg.min_cell_size)
+    hidden = rep[["train", "val", "test"]].apply(lambda r: r.astype(str).str.startswith("<").any(), axis=1)
+    rep.loc[hidden, "total"] = "suppressed"
+    return new, rep
+
+
+def new_positive_sample(before: pd.DataFrame, after: pd.DataFrame, condition: str = "PPCM", n: int = 22,
+                        seed: int = 0) -> pd.DataFrame:
+    """Spot-check S1: n women positive for `condition` after the relabel but not before, in the
+    format of annotate.phenotype.sample_for_review, ready for the usual review steps."""
+    c = f"y_{condition}"
+    b, a = before.set_index("person_id")[c], after.set_index("person_id")[c]
+    new = a[(a > 0.5) & (b.reindex(a.index).fillna(0) < 0.5)].index.to_numpy()
+    rng = np.random.default_rng(seed)
+    pick = rng.choice(new, min(n, len(new)), replace=False) if len(new) else []
+    return pd.DataFrame({"person_id": [int(p) for p in pick], "condition": condition, "algo_label": 1,
+                         "stratum": "positive (new under approved definition)"})

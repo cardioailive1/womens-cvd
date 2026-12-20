@@ -464,6 +464,33 @@ Goal: check the automatic condition labels against the records before training o
 
 **Go when:** for every condition and outcome label, PPV is at least 0.80, the spot-check passes (lower 95% bound at least `spot_check_target`) and nothing is pending (proposed limits; agree them before the audit). If PPV falls short, read the notes, tighten that rule in `mcp_adapter/concepts.py` or `mcp_adapter/labels.py` (for SCAD, for example, exclude dissection codes within 2 days after a cardiac catheterisation), rebuild Step 4 and audit a fresh sample. If the spot-check fails, set `tier1_per_item: 2` and audit again; if only the `auto` row fails, step the automatic audit back from `replace` to `triage`, or raise `auto_spot_check_fraction`.
 
+## Step 4c — Approved PPCM and CMD/INOCA definitions (20 Dec 2026)
+
+The label proposal (PPCM and CMD/INOCA), signed by the study lead, the cardiologist and the data scientist on 20 Dec 2026, sets `labels:` in `config/study.yaml`:
+
+- **PPCM, wide:** O90.3, or a new I42, I43 or I50 code from 30 days before to 150 days after a delivery, with no such code earlier than 280 days before it.
+- **CMD/INOCA, strict:** an I20.81 or I25.85 code with a coronary function test (CPT 93571–93572) within 365 days, or an angiogram (CPT 93454–93461) from 365 days before to 30 days after the code with no PCI or CABG within 90 days after it.
+
+A new `build_study` applies them. For a study already built and adjudicated, rebuild only those two columns in place; the cohort, the splits and every other label stay as they are:
+
+```python
+from mcp_adapter.label_options import relabel_study, new_positive_sample
+from mcp_adapter.privacy import write_report
+new, rep = relabel_study(f"{WB}/hcman_study", cfg, be=be, audit=audit)   # audit = the signed-off LabelAudit from Step 4b
+write_report(rep, "04c_relabel", cfg.report_dir); print(rep.to_string(index=False))
+```
+
+`relabel_study` queries the coronary procedures once (saved as `procedures.pkl`), keeps the previous labels as `labels_before_relabel.pkl`, and re-applies the adjudicated labels so a cardiologist's answer still wins over the new rule. Report 04c gives positives per split before and after, with a total hidden whenever a split is.
+
+**Spot-check S1:** Dr. Nahar reviews 22 women who are PPCM-positive under the new definition and were not before (22 of 22 agreeing passes the 0.85 target):
+
+```python
+before = pd.read_pickle(f"{WB}/hcman_study/labels_before_relabel.pkl")
+s1 = new_positive_sample(before, new, "PPCM", n=22)
+```
+
+`s1` has the format of `sample_for_review`, so it goes through Step 4b as before (context, automatic audit, then the cardiologist), in its own audit file, for example `{WB}/annot/ppcm_s1_audit.csv`. The CMD/INOCA spot-check waits until CMD/INOCA is trained: the strict label leaves fewer than 11 test cases, so under decision C2 it stays in `held_back_conditions`. No retraining happens until echo is in (study lead, 19 Dec 2026); the first echo run trains with both definitions and `--fair-mace-weight 1`.
+
 ## Step 5 — Build the pre-training pool and pre-train from scratch
 
 Goal: every encoder learns from Mayo data without labels before it sees the cohort. This is the longest step; the code uses one GPU.

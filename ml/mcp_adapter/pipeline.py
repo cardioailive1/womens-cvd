@@ -107,7 +107,9 @@ def build_study(be: Backend, cfg: StudyConfig, out_dir: str | Path) -> dict[str,
                                              "n": dropped}]), ["n"], cfg.min_cell_size),
                      "04b_mace_primary_diagnosis", cfg.report_dir)
         log.info("MACE primary-diagnosis rule: %d MI / stroke codes dropped", dropped)
-    labels = build_labels(ev, cohort, cfg)
+    from .label_options import apply_label_definitions, cohort_procedures, needs_procedures
+    procs = cohort_procedures(be, cfg) if needs_procedures(cfg) else None
+    labels = build_labels(apply_label_definitions(ev, cfg, procs), cohort, cfg)   # labels: in study.yaml
     repro = build_repro(ev, cohort, tox)
     split = make_splits(cohort, labels, cfg).rename("split").reset_index()
     split, lock = lock_splits(be, cfg, split)
@@ -120,7 +122,8 @@ def build_study(be: Backend, cfg: StudyConfig, out_dir: str | Path) -> dict[str,
 
     tables = {"cohort": cohort, "labels": labels, "repro": repro, "measurements": meas,
               "ehr_tokens": tokens, "ecg_records": ecg_sel, "echo_records": echo_sel,
-              "code_events": ev}            # used by annotate.phenotype for chart review sampling
+              "code_events": ev,            # raw events: the label definitions apply only to the labels
+              **({"procedures": procs} if procs is not None else {})}            # used by annotate.phenotype for chart review sampling
     for name, df in tables.items():
         df.to_pickle(out / f"{name}.pkl")
 
@@ -159,7 +162,8 @@ def _reports(cfg, cohort, attrition, labels, meas, ecg_sel, echo_sel) -> None:
     ])
     write_report(suppress(avail, ["n_women"], k), "05_modality_availability", rd)
     write_report({"repro_feature_provenance": REPRO_PROVENANCE,
-                  "condition_codes": C.CONDITIONS, "label_rule": cfg.condition_label_rule},
+                  "condition_codes": C.CONDITIONS, "label_rule": cfg.condition_label_rule,
+                  "label_definitions": cfg.label_definitions},
                  "06_definitions", rd)
 
 
