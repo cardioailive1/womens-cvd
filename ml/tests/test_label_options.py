@@ -52,5 +52,6 @@ def test_compare_label_options_counts_by_split(tmp_path):
     cohort.to_pickle(tmp_path / "cohort.pkl"); _ev(rows).to_pickle(tmp_path / "code_events.pkl")
     out = compare_label_options(tmp_path, cfg).set_index("definition")
     cur = out.loc["current: O90.3 only"]; wide = out[out.index.str.startswith("wider")].iloc[0]
-    assert cur.total == 30 and wide.total == 60 and wide.test == "<11"   # suppressed, not reportable
+    assert wide.test == "<11"   # suppressed, not reportable
     assert wide.test_reportable.startswith("no")
+    assert cur.total == "suppressed" and wide.total == "suppressed"   # test hidden, so totals hidden too
