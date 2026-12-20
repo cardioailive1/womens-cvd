@@ -305,8 +305,11 @@ privacy:
 
 model:
   condition_head: multilabel     # multilabel (sigmoid, recommended) | softmax (as in the form)
-  held_back_conditions: [CMD_INOCA]   # trained without, and kept out of the targets reported to MCP
-                                     #   (comparator group proposal D4: 115 cases, no chronic comparator yet)
+  held_back_conditions: []      # trained without, and kept out of the targets reported to MCP.
+                                 #   CMD_INOCA was held back from 16 Dec (comparator proposal D4). Released
+                                 #   20 Dec 2026 (study lead, label proposal C2): the strict label with the
+                                 #   adjudicated answers gives 13 test cases. It is reported only if it beats
+                                 #   its group-alone baseline by 0.02 (report 10 flag).
   size: full                     # full (form spec) | small (smoke tests)
   freeze_imaging_backbones_epochs: 5
   # Stream 1 is a MobileNet1D ECG encoder (hcman.model; ~1.0M parameters). Stream 3 is a tabular
