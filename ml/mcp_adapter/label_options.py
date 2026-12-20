@@ -124,4 +124,9 @@ def compare_label_options(study_dir: str | Path, cfg: StudyConfig, procs: pd.Dat
                      "angiogram without PCI/CABG", **count(cmd_strict_events(ev, procs), "CMD_INOCA")})
     out = pd.DataFrame(rows)
     out["test_reportable"] = np.where(out.test >= cfg.min_cell_size, "yes", "no (<11 in test)")
-    return suppress(out, ["train", "val", "test", "total"], cfg.min_cell_size)
+    out = suppress(out, ["train", "val", "test", "total"], cfg.min_cell_size)
+    # a row's total is the sum of its splits: hide it when any split is hidden, or the hidden
+    # count could be worked out by subtraction
+    hidden = out[["train", "val", "test"]].apply(lambda r: r.astype(str).str.startswith("<").any(), axis=1)
+    out.loc[hidden, "total"] = "suppressed"
+    return out
