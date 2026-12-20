@@ -229,6 +229,16 @@ training:
     cardiologist: {echo: 19, phenotype: 19}
     cardiologist_pair_kappa: 0.80
 
+labels:
+  # Label definitions approved 20 Dec 2026 (label proposal: PPCM and CMD/INOCA; study lead,
+  # cardiologist and data scientist). Change them only with a new signed decision.
+  # ppcm_definition: o90_3 = O90.3 only (before 20 Dec); wide = O90.3, or a new I42/I43/I50 code
+  #   from 30 days before to 150 days after a delivery, no such code earlier than 280 days before it.
+  # cmd_inoca_definition: code = I20.81 / I25.85 (before 20 Dec); strict = code plus a coronary
+  #   function test within 365 days, or an angiogram without PCI/CABG within 90 days after it.
+  ppcm_definition: wide
+  cmd_inoca_definition: strict
+
 outcomes:
   # Optional MACE rule: count an MI or stroke code only when it is also a PRIMARY diagnosis. It
   # removes history-of and rule-out codes recorded as secondary, but misses real events coded only
